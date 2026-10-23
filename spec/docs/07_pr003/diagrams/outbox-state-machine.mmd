@@ -1,0 +1,11 @@
+stateDiagram-v2
+    [*] --> READY: Business transaction committed\nOutboxWriter.append
+    READY --> LEASED: Claim with SKIP LOCKED\nattempt_count += 1
+    LEASED --> PUBLISHED: Durable sink accept\nCAS ACK with lease token
+    LEASED --> RETRY_WAIT: Retryable delivery error\nCAS NACK + backoff
+    RETRY_WAIT --> READY: next_attempt_at reached
+    LEASED --> READY: Lease expired\nif attempts remaining
+    LEASED --> DEAD: Permanent failure / retries exhausted
+    LEASED --> DEAD: Last lease expired\nreaper after max attempts
+    DEAD --> READY: Controlled operator requeue\nwith append-only audit
+    PUBLISHED --> [*]

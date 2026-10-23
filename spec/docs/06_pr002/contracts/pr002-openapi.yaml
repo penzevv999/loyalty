@@ -1,0 +1,871 @@
+openapi: 3.1.0
+info:
+  title: Loyalty SaaS PR-002 Staff Identity and Organizations API
+  version: 1.0.0
+  description: PR-002 only; no customer registration without verified SMS OTP, and no Loyalty/Wallet/Billing
+    endpoints.
+servers:
+- url: /v1
+components:
+  securitySchemes:
+    StaffBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque-random-session
+    AdminGrant:
+      type: apiKey
+      in: header
+      name: X-Admin-Grant
+  parameters:
+    OrganizationId:
+      name: organizationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    LocationId:
+      name: locationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    StaffUserId:
+      name: staffUserId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    InvitationId:
+      name: invitationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  requestBodies:
+    StaffRegistration:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StaffRegistration'
+    StaffLogin:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StaffLogin'
+    TotpCode:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TotpCode'
+    AdminGrantRequest:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AdminGrantRequest'
+    OrganizationCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/OrganizationCreate'
+    Decision:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Decision'
+    LocationCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/LocationCreate'
+    InvitationCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InvitationCreate'
+    InvitationAccept:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InvitationAccept'
+  schemas:
+    Error:
+      type: object
+      required:
+      - code
+      - message
+      - traceId
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        traceId:
+          type: string
+    StaffRegistration:
+      type: object
+      additionalProperties: false
+      required:
+      - username
+      - password
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 64
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+          description: New-password policy. Length is the number of Unicode code points. Unpaired UTF-16 surrogates are rejected. The value is not normalized or case-folded.
+          writeOnly: true
+    StaffLogin:
+      type: object
+      additionalProperties: false
+      required:
+      - username
+      - password
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 64
+        password:
+          type: string
+          minLength: 1
+          description: Login accepts the password that was valid when the account was stored, including values outside the current 12-128 code point creation policy. Empty values, unpaired UTF-16 surrogates, and UTF-8 payloads larger than 4096 bytes are rejected as validation errors. The value is not normalized or case-folded.
+          writeOnly: true
+    TotpCode:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      properties:
+        code:
+          type: string
+          pattern: ^[0-9]{6}$
+          writeOnly: true
+    AdminGrantRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - scopeType
+      - code
+      properties:
+        scopeType:
+          type: string
+          enum:
+          - PLATFORM
+          - ORGANIZATION
+        organizationId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          pattern: ^[0-9]{6}$
+          writeOnly: true
+    OrganizationCreate:
+      type: object
+      additionalProperties: false
+      required:
+      - inn
+      - legalName
+      - displayName
+      - contactName
+      - contactEmail
+      - timezoneId
+      properties:
+        inn:
+          type: string
+          pattern: ^([0-9]{10}|[0-9]{12})$
+        legalName:
+          type: string
+          maxLength: 300
+        displayName:
+          type: string
+          maxLength: 150
+        contactName:
+          type: string
+          maxLength: 150
+        contactEmail:
+          type: string
+          maxLength: 254
+        timezoneId:
+          type: string
+          maxLength: 100
+    Decision:
+      type: object
+      additionalProperties: false
+      required:
+      - decision
+      - reason
+      properties:
+        decision:
+          type: string
+          enum:
+          - APPROVE
+          - REJECT
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+    LocationCreate:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - addressText
+      properties:
+        name:
+          type: string
+          maxLength: 150
+        addressText:
+          type: string
+          maxLength: 500
+    InvitationCreate:
+      type: object
+      additionalProperties: false
+      required:
+      - role
+      properties:
+        role:
+          type: string
+          enum:
+          - ADMIN
+          - BARISTA
+        locationId:
+          type: string
+          format: uuid
+    InvitationAccept:
+      type: object
+      additionalProperties: false
+      required:
+      - inviteToken
+      properties:
+        inviteToken:
+          type: string
+          minLength: 32
+          writeOnly: true
+    StaffRegistered:
+      type: object
+      additionalProperties: false
+      required:
+      - staffUserId
+      - username
+      - status
+      properties:
+        staffUserId: &id002
+          type: string
+          format: uuid
+        username: &id003
+          type: string
+        status:
+          type: string
+          enum:
+          - ACTIVE
+    SessionIssued:
+      type: object
+      additionalProperties: false
+      required:
+      - accessToken
+      - expiresAt
+      properties:
+        accessToken:
+          type: string
+          writeOnly: true
+        expiresAt: &id001
+          type: string
+          format: date-time
+    TotpEnrollment:
+      type: object
+      additionalProperties: false
+      required:
+      - secret
+      - provisioningUri
+      properties:
+        secret:
+          type: string
+          writeOnly: true
+        provisioningUri:
+          type: string
+          writeOnly: true
+    AdminGrantIssued:
+      type: object
+      additionalProperties: false
+      required:
+      - adminGrant
+      - expiresAt
+      properties:
+        adminGrant:
+          type: string
+          writeOnly: true
+        expiresAt: *id001
+    OrgApplied:
+      type: object
+      additionalProperties: false
+      required:
+      - organizationId
+      - approvalStatus
+      properties:
+        organizationId: *id002
+        approvalStatus:
+          type: string
+          enum:
+          - SUBMITTED
+    OrgView:
+      type: object
+      additionalProperties: false
+      required:
+      - organizationId
+      - displayName
+      - approvalStatus
+      - timezoneId
+      properties:
+        organizationId: *id002
+        displayName: *id003
+        approvalStatus:
+          type: string
+          enum:
+          - SUBMITTED
+          - APPROVED
+          - REJECTED
+          - SUSPENDED
+        timezoneId: *id003
+    OrgDecisionResult:
+      type: object
+      additionalProperties: false
+      required:
+      - organizationId
+      - approvalStatus
+      properties:
+        organizationId: *id002
+        approvalStatus:
+          type: string
+          enum:
+          - APPROVED
+          - REJECTED
+        approvedAt: *id001
+    LocationView:
+      type: object
+      additionalProperties: false
+      required:
+      - locationId
+      - organizationId
+      - name
+      - addressText
+      - lifecycleStatus
+      properties:
+        locationId: *id002
+        organizationId: *id002
+        name: *id003
+        addressText: *id003
+        lifecycleStatus:
+          type: string
+          enum:
+          - NEW
+          - ACTIVE
+          - ARCHIVED
+    InvitationCreated:
+      type: object
+      additionalProperties: false
+      required:
+      - invitationId
+      - inviteToken
+      - expiresAt
+      properties:
+        invitationId: *id002
+        inviteToken:
+          type: string
+          writeOnly: true
+        expiresAt: *id001
+    InvitationAccepted:
+      type: object
+      additionalProperties: false
+      required:
+      - organizationId
+      - role
+      properties:
+        organizationId: *id002
+        role:
+          type: string
+          enum:
+          - ADMIN
+          - BARISTA
+        locationId: *id002
+paths:
+  /staff/accounts:
+    post:
+      operationId: registerStaff
+      requestBody:
+        $ref: '#/components/requestBodies/StaffRegistration'
+      responses:
+        '201':
+          description: Staff created without privileges
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffRegistered'
+        '409':
+          description: Username already taken
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: VALIDATION_ERROR. The new password is outside 12-128 Unicode code points or the UTF-16 sequence is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /staff/sessions:
+    post:
+      operationId: loginStaff
+      requestBody:
+        $ref: '#/components/requestBodies/StaffLogin'
+      responses:
+        '200':
+          description: Opaque access token and expiry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionIssued'
+        '401':
+          description: INVALID_CREDENTIALS. Wrong password or unknown username. The response does not reveal whether the account exists. Previously stored passwords remain acceptable even when they fall outside the current registration policy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: VALIDATION_ERROR. Missing, empty, or malformed input, including an unpaired surrogate or a UTF-8 password larger than 4096 bytes. This is not an authentication failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /staff/sessions/current:
+    delete:
+      operationId: logoutStaff
+      security:
+      - StaffBearer: []
+      responses:
+        '204':
+          description: Session and grants revoked
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden, missing role or matching admin grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /staff/mfa/totp/enroll:
+    post:
+      operationId: enrollTotp
+      security:
+      - StaffBearer: []
+      responses:
+        '200':
+          description: One-time enrollment secret and provisioning URI; no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TotpEnrollment'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden, missing role or matching admin grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /staff/mfa/totp/confirm:
+    post:
+      operationId: confirmTotp
+      security:
+      - StaffBearer: []
+      requestBody:
+        $ref: '#/components/requestBodies/TotpCode'
+      responses:
+        '204':
+          description: TOTP confirmed
+        '409':
+          description: TOTP reused
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden, missing role or matching admin grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /staff/mfa/admin-grants:
+    post:
+      operationId: issueAdminGrant
+      security:
+      - StaffBearer: []
+      requestBody:
+        $ref: '#/components/requestBodies/AdminGrantRequest'
+      responses:
+        '200':
+          description: 10-minute scoped grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminGrantIssued'
+        '403':
+          description: MFA or role invalid
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /organizations:
+    post:
+      operationId: applyForOrganization
+      security:
+      - StaffBearer: []
+      requestBody:
+        $ref: '#/components/requestBodies/OrganizationCreate'
+      responses:
+        '201':
+          description: Submitted organization and applicant ADMIN role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrgApplied'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden, missing role or matching admin grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /organizations/{organizationId}:
+    parameters:
+    - $ref: '#/components/parameters/OrganizationId'
+    get:
+      operationId: getOwnOrganization
+      security:
+      - StaffBearer: []
+      responses:
+        '200':
+          description: Organization own role-scoped metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrgView'
+        '404':
+          description: Not found or foreign organization
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden, missing role or matching admin grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /platform/organizations/{organizationId}/decisions:
+    parameters:
+    - $ref: '#/components/parameters/OrganizationId'
+    post:
+      operationId: decideOrganization
+      security:
+      - StaffBearer: []
+        AdminGrant: []
+      requestBody:
+        $ref: '#/components/requestBodies/Decision'
+      responses:
+        '200':
+          description: Approval status changed with audit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrgDecisionResult'
+        '403':
+          description: Platform grant required
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /organizations/{organizationId}/locations:
+    parameters:
+    - $ref: '#/components/parameters/OrganizationId'
+    post:
+      operationId: createLocation
+      security:
+      - StaffBearer: []
+        AdminGrant: []
+      requestBody:
+        $ref: '#/components/requestBodies/LocationCreate'
+      responses:
+        '201':
+          description: Location created in NEW status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocationView'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden, missing role or matching admin grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /organizations/{organizationId}/locations/{locationId}/archive:
+    parameters:
+    - $ref: '#/components/parameters/OrganizationId'
+    - $ref: '#/components/parameters/LocationId'
+    post:
+      operationId: archiveLocation
+      security:
+      - StaffBearer: []
+        AdminGrant: []
+      responses:
+        '200':
+          description: Archived; assignments deactivated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocationView'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden, missing role or matching admin grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /organizations/{organizationId}/locations/{locationId}/restore:
+    parameters:
+    - $ref: '#/components/parameters/OrganizationId'
+    - $ref: '#/components/parameters/LocationId'
+    post:
+      operationId: restoreLocation
+      security:
+      - StaffBearer: []
+        AdminGrant: []
+      responses:
+        '200':
+          description: Restored to NEW; assignments remain disabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocationView'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden, missing role or matching admin grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /organizations/{organizationId}/invitations:
+    parameters:
+    - $ref: '#/components/parameters/OrganizationId'
+    post:
+      operationId: createStaffInvitation
+      security:
+      - StaffBearer: []
+        AdminGrant: []
+      requestBody:
+        $ref: '#/components/requestBodies/InvitationCreate'
+      responses:
+        '201':
+          description: One-time invite token and 24h expiry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationCreated'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden, missing role or matching admin grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /organizations/{organizationId}/invitations/{invitationId}/revoke:
+    parameters:
+    - $ref: '#/components/parameters/OrganizationId'
+    - $ref: '#/components/parameters/InvitationId'
+    post:
+      operationId: revokeStaffInvitation
+      security:
+      - StaffBearer: []
+        AdminGrant: []
+      responses:
+        '204':
+          description: Pending invitation revoked
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden, missing role or matching admin grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /invitations/accept:
+    post:
+      operationId: acceptStaffInvitation
+      security:
+      - StaffBearer: []
+      requestBody:
+        $ref: '#/components/requestBodies/InvitationAccept'
+      responses:
+        '200':
+          description: New or reactivated organization role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationAccepted'
+        '409':
+          description: Invitation expired or used
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden, missing role or matching admin grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /organizations/{organizationId}/staff/{staffUserId}/roles/{role}/revoke:
+    parameters:
+    - $ref: '#/components/parameters/OrganizationId'
+    - $ref: '#/components/parameters/StaffUserId'
+    - name: role
+      in: path
+      required: true
+      schema:
+        type: string
+        enum:
+        - ADMIN
+        - BARISTA
+    post:
+      operationId: revokeStaffRole
+      security:
+      - StaffBearer: []
+        AdminGrant: []
+      responses:
+        '204':
+          description: Role revoked; last admin protected
+        '409':
+          description: Last admin must remain
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden, missing role or matching admin grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /organizations/{organizationId}/staff/{staffUserId}/locations/{locationId}/assignment:
+    parameters:
+    - $ref: '#/components/parameters/OrganizationId'
+    - $ref: '#/components/parameters/StaffUserId'
+    - $ref: '#/components/parameters/LocationId'
+    put:
+      operationId: assignBaristaLocation
+      security:
+      - StaffBearer: []
+        AdminGrant: []
+      responses:
+        '204':
+          description: Active assignment ensured
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden, missing role or matching admin grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: unassignBaristaLocation
+      security:
+      - StaffBearer: []
+        AdminGrant: []
+      responses:
+        '204':
+          description: Assignment deactivated
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden, missing role or matching admin grant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'

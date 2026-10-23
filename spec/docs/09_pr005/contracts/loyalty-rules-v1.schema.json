@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PR005 Loyalty rules v1 (validated with DB program_type)",
+  "oneOf": [
+    {"type":"object", "additionalProperties":false,
+     "required":["rulesSchemaVersion","cashbackPercent","maxRedemptionPercent","pointsLifetimeDays"],
+     "properties":{"rulesSchemaVersion":{"const":1},"cashbackPercent":{"type":"integer","minimum":1,"maximum":30},"maxRedemptionPercent":{"type":"integer","minimum":1,"maximum":100},"pointsLifetimeDays":{"type":"integer","minimum":1,"maximum":36500}}},
+    {"type":"object", "additionalProperties":false,
+     "required":["rulesSchemaVersion","threshold"],
+     "properties":{"rulesSchemaVersion":{"const":1},"threshold":{"type":"integer","minimum":1,"maximum":100000}}}
+  ]
+}

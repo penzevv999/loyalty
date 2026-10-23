@@ -1,0 +1,21 @@
+sequenceDiagram
+    autonumber
+    participant Caller as Internal caller (not REST)
+    participant Service as LoyaltyCommandService
+    participant Gate as V2 Owner Status/Authorization
+    participant DB as PostgreSQL V4
+    participant Outbox as V3 OutboxWriter
+    Caller->>Service: execute(command, idempotencyKey)
+    Service->>DB: BEGIN READ COMMITTED
+    Service->>Gate: validate tenant/staff/location/membership (same TX)
+    Gate-->>Service: permitted + locked references
+    Service->>DB: reserve PENDING or resolve replay by scope/key/hash
+    alt same key + completed same hash
+       DB-->>Service: saved response_snapshot
+    else new command
+       Service->>DB: lock account, expiry + ledger, cycles/rewards
+       Service->>DB: finalize operation COMPLETED + response_snapshot
+       Service->>Outbox: append stable eventId (same TX)
+    end
+    Service->>DB: COMMIT
+    Service-->>Caller: committed result or saved replay

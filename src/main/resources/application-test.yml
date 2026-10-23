@@ -1,0 +1,9 @@
+app:
+  security:
+    dev-credentials-enabled: true
+
+spring:
+  datasource:
+    hikari:
+      connection-timeout: 2000
+      validation-timeout: 1000

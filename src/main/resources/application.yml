@@ -1,0 +1,53 @@
+server:
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+
+spring:
+  application:
+    name: loyalty-platform
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+  flyway:
+    enabled: true
+    # History stays in public. PostgreSQL's default search_path is "$user", public,
+    # so a role named loyalty would otherwise treat the V4 loyalty schema as current
+    # and look for a second flyway_schema_history there.
+    default-schema: public
+    schemas:
+      - public
+
+app:
+  security:
+    dev-credentials-enabled: false
+  # Dispatcher stays off until a future PR installs a real OutboxTransport.
+  # Operator recovery: src/main/resources/outbox/outbox-requeue.runbook.sql
+  # (not a Flyway migration; do not run it as an application feature).
+  outbox:
+    dispatch:
+      enabled: false
+      batch-size: 20
+      poll-interval: PT2S
+      lease-duration: PT30S
+      transport-timeout: PT10S
+      max-attempts: 12
+      retry-base: PT5S
+      retry-cap: PT15M
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db

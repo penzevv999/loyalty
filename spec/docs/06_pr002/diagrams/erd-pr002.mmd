@@ -1,0 +1,17 @@
+erDiagram
+  STAFF_USER ||--o{ STAFF_SESSION : has
+  STAFF_USER ||--o| MFA_TOTP : enrolls
+  STAFF_SESSION ||--o{ ADMIN_GRANT : authorizes
+  STAFF_USER ||--o| PLATFORM_ROLE : holds
+  STAFF_USER ||--o{ ORGANIZATION : applies
+  ORGANIZATION ||--o{ LOCATION : contains
+  ORGANIZATION ||--o{ STAFF_ROLE : employs
+  STAFF_USER ||--o{ STAFF_ROLE : receives
+  STAFF_ROLE ||--o{ LOCATION_ASSIGNMENT : permits
+  LOCATION ||--o{ LOCATION_ASSIGNMENT : assigned
+  ORGANIZATION ||--o{ INVITATION : issues
+  LOCATION o|--o{ INVITATION : targets
+  ORGANIZATION ||--o{ MEMBERSHIP : owns
+  CUSTOMER ||--o{ MEMBERSHIP : joins
+  ORGANIZATION ||--o{ AUDIT_EVENT : generates
+  STAFF_USER o|--o{ AUDIT_EVENT : acts

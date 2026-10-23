@@ -1,0 +1,727 @@
+openapi: 3.1.0
+info:
+  title: Loyalty Engine API
+  version: 0.1.0
+  description: 'API-01: implementation-oriented draft for Russian B2B coffee-shop loyalty MVP. Business rules from TZ v0.10,
+    ARCH-01/02 and ERD-02 baseline v1.0. PROPOSAL, not yet approved production contract. Wallet integrations deferred.'
+servers:
+- url: /
+  description: Relative to deployed application origin
+security:
+- bearerAuth: []
+tags:
+- name: Loyalty
+  description: Barista operational API (plus Org Admin cancellation/read), server authoritative
+paths:
+  /v1/organizations/{organizationId}/locations/{locationId}/loyalty/member-contexts:
+    post:
+      tags:
+      - Loyalty
+      summary: Resolve scanned loyalty card into short-lived staff-bound context
+      operationId: resolveLoyaltyCard
+      parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/LocationId'
+      responses:
+        '201':
+          description: Authenticated context created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberContextResponse'
+        '400': &id001
+          description: Validation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401': &id002
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403': &id003
+          description: Access denied or membership/organization not operational
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404': &id004
+          description: Not found in authorized scope
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409': &id005
+          description: Idempotency or state conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': &id006
+          description: Business rules reject operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429': &id007
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503': &id008
+          description: External dependency temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveCardRequest'
+      description: This is a scan/credential validation endpoint, NOT a browser loyalty card. In development only, signed
+        mock credentials may be used; production credentials must be verified server-side. No PII exposed beyond SEC-01.
+  /v1/organizations/{organizationId}/locations/{locationId}/loyalty/member-state:
+    post:
+      tags:
+      - Loyalty
+      summary: Get current Membership balances via authorized short-lived context
+      operationId: getLoyaltyMemberState
+      parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/LocationId'
+      responses:
+        '200':
+          description: Server-authoritative state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberState'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '503': *id008
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberStateRequest'
+      description: Read-only POST because context token must not be put in a URL. Resolve expiry before returning spendable
+        points.
+  /v1/organizations/{organizationId}/locations/{locationId}/loyalty/purchases:
+    post:
+      tags:
+      - Loyalty
+      summary: Record paid purchase, redeem points and/or free-coffee rewards, accrue applicable loyalty
+      operationId: createLoyaltyPurchase
+      parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/LocationId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Purchase committed atomically; exact same HTTP response returned on matching idempotent replay
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationResult'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '503': *id008
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurchaseRequest'
+      description: Staff records the already-paid purchase; this is NOT a cash-register/payment-collection endpoint. Server
+        calculates effective program, cash part, cashback/stamps, FEFO and rewards under locks; persists operation + ledger
+        + projections + outbox atomically. New points cannot be used in this purchase.
+  /v1/organizations/{organizationId}/locations/{locationId}/loyalty/reward-redemptions:
+    post:
+      tags:
+      - Loyalty
+      summary: Redeem one or multiple AVAILABLE rewards without paid purchase
+      operationId: redeemLoyaltyRewards
+      parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/LocationId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Reward-only operation committed; same response on replay
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationResult'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '503': *id008
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RewardRedeemRequest'
+      description: 'Reward-only redemption does not count as a sale in analytics. Already granted reward may exist from a
+        previous program; no stamps are earned. Outstanding policy choice: how an existing AVAILABLE reward behaves under
+        stamp debt.'
+  /v1/organizations/{organizationId}/loyalty/operations/{operationId}/cancellations:
+    post:
+      tags:
+      - Loyalty
+      summary: Fully cancel one purchase with compensating immutable ledger events
+      operationId: cancelLoyaltyOperation
+      parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Cancellation committed; same response on replay
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationResult'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '429': *id007
+        '503': *id008
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelRequest'
+      description: Barista may cancel ONLY their own purchase within 5 minutes; Org Admin may cancel any Organization purchase
+        with mandatory reason and MFA. Original operation immutable. Refund of real money is outside loyalty API.
+  /v1/organizations/{organizationId}/loyalty/operations/{operationId}:
+    get:
+      tags:
+      - Loyalty
+      summary: Read authorized operation and effective cancellation state
+      operationId: getLoyaltyOperation
+      parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/OperationId'
+      responses:
+        '200':
+          description: Found operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationResult'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Access denied or membership/organization not operational
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found in authorized scope
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      description: Authorization scoped to Organization, actor role and assigned Location. No bulk PII.
+  /v1/organizations/{organizationId}/loyalty/requests/status:
+    post:
+      tags:
+      - Loyalty
+      summary: Inspect whether an idempotent business command committed before retry
+      operationId: getLoyaltyRequestStatus
+      parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      responses:
+        '200':
+          description: Status; NOT_FOUND means safe to retry with the SAME original key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestStatusResponse'
+        '400':
+          description: Validation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Access denied or membership/organization not operational
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found in authorized scope
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: External dependency temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestStatusRequest'
+      description: Client must use original idempotency key on retry; no new key after timeout. Status is actor-/scope-bound.
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Authenticated staff access token; role, MFA, tenant and location verified server-side.
+  parameters:
+    OrganizationId:
+      name: organizationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    LocationId:
+      name: locationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    OperationId:
+      name: operationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-generated stable unique key per business command. Retry with identical payload MUST return same
+        result; same key + changed payload -> 409.
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          enum:
+          - VALIDATION_ERROR
+          - UNAUTHENTICATED
+          - ACCESS_DENIED
+          - NOT_FOUND
+          - ORGANIZATION_NOT_OPERATIONAL
+          - MEMBERSHIP_INACTIVE
+          - CONTEXT_EXPIRED
+          - CONTEXT_INVALID
+          - INSUFFICIENT_POINTS
+          - REDEMPTION_LIMIT_EXCEEDED
+          - REWARD_NOT_AVAILABLE
+          - OPERATION_ALREADY_CANCELLED
+          - CANCEL_WINDOW_EXPIRED
+          - CANCEL_NOT_PERMITTED
+          - IDEMPOTENCY_KEY_REUSED
+          - CONCURRENT_MODIFICATION
+          - DEPENDENCY_UNAVAILABLE
+          - RATE_LIMITED
+          - INTERNAL_ERROR
+          - COMMAND_PENDING
+          - PAYMENT_MISMATCH
+        message:
+          type: string
+        traceId:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+      required:
+      - code
+      - message
+      - traceId
+    MemberAccount:
+      type: object
+      additionalProperties: false
+      properties:
+        pointsAvailable:
+          type: integer
+          format: int64
+          minimum: 0
+        pointsDebt:
+          type: integer
+          format: int64
+          minimum: 0
+        stampProgress:
+          type: integer
+          format: int64
+          minimum: 0
+        stampDebt:
+          type: integer
+          format: int64
+          minimum: 0
+        rewardsAvailable:
+          type: integer
+          format: int64
+          minimum: 0
+      required:
+      - pointsAvailable
+      - pointsDebt
+      - stampProgress
+      - stampDebt
+      - rewardsAvailable
+    StampCycleSummary:
+      type: object
+      additionalProperties: false
+      properties:
+        cycleId:
+          type: string
+          format: uuid
+        progress:
+          type: integer
+          format: int64
+          minimum: 0
+        threshold:
+          type: integer
+          minimum: 1
+        programVersionId:
+          type: string
+          format: uuid
+        legacy:
+          type: boolean
+      required:
+      - cycleId
+      - progress
+      - threshold
+      - programVersionId
+      - legacy
+    MemberState:
+      type: object
+      additionalProperties: false
+      properties:
+        membershipId:
+          type: string
+          format: uuid
+        membershipStatus:
+          type: string
+          enum:
+          - ACTIVE
+          - INACTIVE
+        displayName:
+          type:
+          - string
+          - 'null'
+        maskedPhone:
+          type:
+          - string
+          - 'null'
+        activeProgram:
+          type: string
+          enum:
+          - POINTS
+          - STAMPS
+        account:
+          $ref: '#/components/schemas/MemberAccount'
+        stampCycles:
+          type: array
+          items:
+            $ref: '#/components/schemas/StampCycleSummary'
+        availableRewardIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        accountVersion:
+          type: integer
+          format: int64
+          minimum: 0
+        asOf:
+          type: string
+          format: date-time
+      required:
+      - membershipId
+      - membershipStatus
+      - activeProgram
+      - account
+      - stampCycles
+      - availableRewardIds
+      - accountVersion
+      - asOf
+    ResolveCardRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        cardCredential:
+          type: string
+          minLength: 1
+          maxLength: 4096
+      required:
+      - cardCredential
+    MemberContextResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        memberContextToken:
+          type: string
+          minLength: 1
+          description: Short-lived opaque token bound to authenticated actor, organization, location and Membership. Not a
+            Wallet credential.
+        expiresAt:
+          type: string
+          format: date-time
+        member:
+          $ref: '#/components/schemas/MemberState'
+      required:
+      - memberContextToken
+      - expiresAt
+      - member
+    MemberStateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        memberContextToken:
+          type: string
+          minLength: 1
+      required:
+      - memberContextToken
+    PurchaseRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        memberContextToken:
+          type: string
+          minLength: 1
+        grossAmountKopeks:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Gross price of PAID items before points; free-coffee rewards excluded.
+        pointsToRedeem:
+          type: integer
+          format: int64
+          minimum: 0
+        paidCoffeeUnits:
+          type: integer
+          minimum: 0
+        rewardIds:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+          description: Existing AVAILABLE free-coffee rewards to redeem in the same transaction. Quantity equals number of
+            free coffees.
+      required:
+      - memberContextToken
+      - grossAmountKopeks
+      - paidCoffeeUnits
+      description: No program type, cashback rate or price rules are supplied by client; server resolves effective historical/active
+        rules.
+    RewardRedeemRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        memberContextToken:
+          type: string
+          minLength: 1
+        rewardIds:
+          type: array
+          uniqueItems: true
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+      required:
+      - memberContextToken
+      - rewardIds
+    CancelRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: Required for Organization Administrator; optional for Barista.
+      description: Full cancellation only. No partial cancellation in MVP.
+    OperationResult:
+      type: object
+      additionalProperties: false
+      properties:
+        operationId:
+          type: string
+          format: uuid
+        organizationId:
+          type: string
+          format: uuid
+        membershipId:
+          type: string
+          format: uuid
+        locationId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum:
+          - PURCHASE
+          - REWARD_ONLY
+          - CANCEL
+        effectiveStatus:
+          type: string
+          enum:
+          - COMPLETED
+          - CANCELLED
+        createdAt:
+          type: string
+          format: date-time
+        grossAmountKopeks:
+          type: integer
+          format: int64
+          minimum: 0
+        cashPaidKopeks:
+          type: integer
+          format: int64
+          minimum: 0
+        pointsRedeemed:
+          type: integer
+          format: int64
+          minimum: 0
+        pointsEarned:
+          type: integer
+          format: int64
+          minimum: 0
+        stampsEarned:
+          type: integer
+          format: int64
+          minimum: 0
+        rewardIdsRedeemed:
+          type: array
+          items:
+            type: string
+            format: uuid
+        rewardIdsIssued:
+          type: array
+          items:
+            type: string
+            format: uuid
+        originalOperationId:
+          type: string
+          format: uuid
+        account:
+          $ref: '#/components/schemas/MemberAccount'
+        accountVersion:
+          type: integer
+          format: int64
+          minimum: 0
+      required:
+      - operationId
+      - organizationId
+      - membershipId
+      - type
+      - effectiveStatus
+      - createdAt
+      - account
+      - accountVersion
+      description: Effective CANCELLED is derived from completed compensating cancellation; original operation/ledger remain
+        immutable.
+    RequestStatusRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        idempotencyKey:
+          type: string
+          minLength: 8
+          maxLength: 128
+        commandType:
+          type: string
+          enum:
+          - PURCHASE
+          - REWARD_REDEMPTION
+          - CANCEL
+        locationId:
+          type: string
+          format: uuid
+        operationId:
+          type: string
+          format: uuid
+      required:
+      - idempotencyKey
+      - commandType
+      description: Server derives persisted idempotency scope using authenticated actor, organization, command type and applicable
+        location / operation. Actor cannot query other actors commands.
+    RequestStatusResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+          - IN_PROGRESS
+          - COMPLETED
+          - FAILED
+          - NOT_FOUND
+        operationId:
+          type: string
+          format: uuid
+        result:
+          $ref: '#/components/schemas/OperationResult'
+        error:
+          $ref: '#/components/schemas/Error'
+      required:
+      - status

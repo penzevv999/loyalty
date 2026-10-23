@@ -1,0 +1,9 @@
+app:
+  security:
+    dev-credentials-enabled: true
+
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://127.0.0.1:5432/loyalty}
+    username: ${SPRING_DATASOURCE_USERNAME:loyalty}
+    password: ${SPRING_DATASOURCE_PASSWORD}

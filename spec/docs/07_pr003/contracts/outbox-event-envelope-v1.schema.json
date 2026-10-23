@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.loyalty.internal/outbox/event-envelope-v1",
+  "title": "Internal OutboxMessage Envelope v1",
+  "description": "Internal Java transport contract. No actual external transport is implemented in PR-003.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["eventId", "producer", "aggregateType", "aggregateId", "eventType", "schemaVersion", "payload", "createdAt"],
+  "properties": {
+    "eventId": {"type": "string", "format": "uuid"},
+    "organizationId": {"type": ["string", "null"], "format": "uuid", "description": "NULL only for platform events"},
+    "producer": {"type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z][a-z0-9_.-]*$"},
+    "aggregateType": {"type": "string", "minLength": 3, "maxLength": 100, "pattern": "^[a-z][a-z0-9_.-]*$"},
+    "aggregateId": {"type": "string", "format": "uuid"},
+    "eventType": {"type": "string", "minLength": 3, "maxLength": 160, "pattern": "^[a-z][a-z0-9_.-]*$"},
+    "schemaVersion": {"type": "integer", "minimum": 1},
+    "payload": {"type": "object", "description": "No PII/credential fields; max 64 KiB UTF-8 serialized at writer boundary"},
+    "correlationId": {"type": ["string", "null"], "format": "uuid"},
+    "createdAt": {"type": "string", "format": "date-time"}
+  }
+}

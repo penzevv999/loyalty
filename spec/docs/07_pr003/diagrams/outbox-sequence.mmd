@@ -1,0 +1,19 @@
+sequenceDiagram
+    participant B as Business Service
+    participant DB as PostgreSQL
+    participant W as Outbox Worker
+    participant S as Transport/Consumer (future; fake test only)
+    B->>DB: BEGIN; business changes
+    B->>DB: OutboxWriter.append(eventId, payload)
+    B->>DB: COMMIT
+    W->>DB: BEGIN; SELECT ... FOR UPDATE SKIP LOCKED
+    W->>DB: UPDATE lease/token/attempt_count; COMMIT
+    W->>S: deliver(eventId, envelope) OUTSIDE DB TX
+    S-->>W: durable accept (or error)
+    alt durable accept
+        W->>DB: CAS ACK id + lease_token -> published_at
+    else retryable error
+        W->>DB: CAS NACK -> backoff / dead_at
+    end
+    Note over W,S: Crash after accept before ACK => same eventId redelivered
+    Note over S: Consumer must dedup eventId atomically with its side effect

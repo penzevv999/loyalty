@@ -1,0 +1,19 @@
+{
+  "CURSOR_PR005_TASK.md": "5f5815e19b162dab51e83e152d4b835219a2ff7e71f447cd524e97f61bded8dc",
+  "README_PR005.md": "1ec5f15ed1584aadfbc706b3599cc928c0082de70acb96b816badfe4232e6499",
+  "spec/docs/09_pr005/AGENT_ADDENDUM.md": "271be6206949c048aa3ababdc8e1f855c44f211bb1af09b76532ec22ec4d3459",
+  "spec/docs/09_pr005/README.md": "70dd1a9b2104ebf9bdb702471babc8e3ae0a5f75551b2f51b01207639b19b074",
+  "spec/docs/09_pr005/checks/validate_package.py": "07dbaf1b3e1c46ba975fd44162eac9d4f7b16f1197af0af0890449277c4ca593",
+  "spec/docs/09_pr005/contracts/loyalty-rules-v1.schema.json": "28fca43b966215ce2b872a7dfb1526195e56b37ee967c1a0a6cd0daed8851252",
+  "spec/docs/09_pr005/diagrams/transaction.mmd": "043c6a8ab0d1cb381c27d409a2a69a6da706237a9b41b0204fec4c5ea115bab8",
+  "spec/docs/09_pr005/docs/00_SCOPE_DECISIONS.md": "a1742c7cb9c8a0bd3d9caf0ab13b04fb3d7a82a8ab3fdb57a841da69fcd63291",
+  "spec/docs/09_pr005/docs/01_CONTRACTS_AND_RULES.md": "bc4ad2fa5bdf6f0e4b51788001f5038d34e34071a6d774b0770cf8ab4621ddee",
+  "spec/docs/09_pr005/docs/02_TRANSACTIONS_AND_IDEMPOTENCY.md": "ddcc15263589a16db4e1750860f941a04b5c65a0f85246a912e062481045dcfc",
+  "spec/docs/09_pr005/docs/03_POINTS_ALGORITHM.md": "6fe276a701070bb47c67067632cd4261d76ed4ec7094fab36fe786e5078bebf2",
+  "spec/docs/09_pr005/docs/04_STAMPS_REWARDS.md": "99582ad0d0590dc5dc8954a65ec1f5ce4bd94d3b04cae5c449b84056e779388e",
+  "spec/docs/09_pr005/docs/05_SECURITY_INTEGRATION.md": "56dac4f14f4ff73f2e03b4dd59446ca4af61fdef98cdf5d4a0a79120a0ed55f6",
+  "spec/docs/09_pr005/docs/06_ACCEPTANCE_MATRIX.md": "1653ac3e0e245f652d70da20c155538960bb9762536f719b88bbb2cc00ed46c3",
+  "spec/docs/09_pr005/docs/07_IMPLEMENTATION_GATES.md": "8fc5b3410a8f34cf131c62416048af8f0d1747187664b49d3d15ad064945240c",
+  "spec/docs/09_pr005/docs/08_CORRECTIONS_AND_TRACEABILITY.md": "476a5417ee1fd551c0113426e5a428b1b9f23172cc9a7c8e641c0d6e113b4254",
+  "spec/docs/09_pr005/docs/CODEX_REVIEW_PR005.md": "ed7ed79cc9d5f6ac744b1cacb49f174a04fc75daca3733e33e5fc6d84b926931"
+}

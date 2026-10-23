@@ -1,0 +1,45 @@
+erDiagram
+    ORGANIZATION ||--o{ PROGRAM_VERSION : owns
+    MEMBERSHIP ||--o{ ACCOUNT : tenant-scoped
+    MEMBERSHIP ||--o{ OPERATION : tenant-scoped
+    LOCATION o|--o{ OPERATION : originates
+    STAFF_USER o|--o{ OPERATION : acts
+    PROGRAM_VERSION ||--o{ OPERATION : rule_snapshot
+    PROGRAM_VERSION ||--o{ STAMP_CYCLE : locks_threshold
+    ACCOUNT ||--o{ POINTS_LOT : owns
+    ACCOUNT ||--o{ STAMP_CYCLE : owns
+    OPERATION ||--o{ POINTS_LOT : accrual
+    STAMP_CYCLE ||--o| REWARD : issues
+    ACCOUNT ||--o{ LEDGER_ENTRY : sequence
+    OPERATION ||--o{ LEDGER_ENTRY : records
+    POINTS_LOT o|--o{ LEDGER_ENTRY : allocated
+    STAMP_CYCLE o|--o{ LEDGER_ENTRY : affects
+    REWARD o|--o{ LEDGER_ENTRY : affects
+
+    ORGANIZATION { uuid id PK }
+    MEMBERSHIP { uuid id PK
+      uuid organization_id FK }
+    LOCATION { uuid id PK
+      uuid organization_id FK }
+    STAFF_USER { uuid id PK }
+    PROGRAM_VERSION { uuid id PK
+      uuid organization_id FK }
+    ACCOUNT { uuid id PK
+      uuid organization_id FK
+      uuid membership_id FK
+      bigint balance }
+    OPERATION { uuid id PK
+      uuid organization_id FK
+      uuid membership_id FK
+      uuid location_id FK
+      uuid actor_user_id FK }
+    POINTS_LOT { uuid id PK
+      bigint remaining_quantity }
+    STAMP_CYCLE { uuid id PK
+      int threshold
+      bigint progress }
+    REWARD { uuid id PK
+      uuid stamp_cycle_id FK }
+    LEDGER_ENTRY { uuid id PK
+      bigint account_sequence
+      bigint account_delta }

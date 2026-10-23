@@ -1,0 +1,15 @@
+test_cancel_earn_after_expiry_no_double_debit (__main__.LoyaltyVectors.test_cancel_earn_after_expiry_no_double_debit) ... ok
+test_earn_reversal_creates_debt (__main__.LoyaltyVectors.test_earn_reversal_creates_debt) ... ok
+test_expired_debt_funding_must_not_resurrect_points (__main__.LoyaltyVectors.test_expired_debt_funding_must_not_resurrect_points) ... ok
+test_expiry_blocks_spend (__main__.LoyaltyVectors.test_expiry_blocks_spend) ... ok
+test_fefo (__main__.LoyaltyVectors.test_fefo) ... ok
+test_idempotency_and_conflict (__main__.LoyaltyVectors.test_idempotency_and_conflict) ... ok
+test_later_earn_covers_debt_and_reversing_spend_before_expiry (__main__.LoyaltyVectors.test_later_earn_covers_debt_and_reversing_spend_before_expiry) ... ok
+test_parallel_spend_single_winner (__main__.LoyaltyVectors.test_parallel_spend_single_winner) ... ok
+test_stamp_multiple_rewards (__main__.LoyaltyVectors.test_stamp_multiple_rewards) ... ok
+test_stamp_old_threshold_then_new (__main__.LoyaltyVectors.test_stamp_old_threshold_then_new) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.002s
+
+OK

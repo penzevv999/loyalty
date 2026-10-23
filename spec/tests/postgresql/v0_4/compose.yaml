@@ -1,0 +1,18 @@
+name: loyalty-pg-testkit
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: loyalty_test
+      POSTGRES_PASSWORD: local_test_password_not_for_prod
+      POSTGRES_DB: postgres
+    volumes:
+      - loyalty_pg_testdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loyalty_test -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+    # No ports: all SQL runs inside the isolated Docker network.
+volumes:
+  loyalty_pg_testdata:

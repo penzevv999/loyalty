@@ -1,0 +1,24 @@
+{
+  "operationId": "8e9e76f6-651f-49ad-a9ea-3e22f78658b2",
+  "organizationId": "88c5c09d-86bc-40e2-a155-967128900000",
+  "membershipId": "40259502-b23b-478b-b5b9-4dfa300f20e5",
+  "locationId": "660d513f-e7b8-48ab-aaf6-9950504b0503",
+  "type": "PURCHASE",
+  "effectiveStatus": "COMPLETED",
+  "createdAt": "2026-10-20T17:00:00Z",
+  "grossAmountKopeks": 50000,
+  "cashPaidKopeks": 40000,
+  "pointsRedeemed": 100,
+  "pointsEarned": 20,
+  "stampsEarned": 0,
+  "rewardIdsRedeemed": [],
+  "rewardIdsIssued": [],
+  "account": {
+    "pointsAvailable": 20,
+    "pointsDebt": 0,
+    "stampProgress": 0,
+    "stampDebt": 0,
+    "rewardsAvailable": 0
+  },
+  "accountVersion": 5
+}

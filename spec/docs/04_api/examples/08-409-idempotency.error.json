@@ -1,0 +1,5 @@
+{
+  "code": "IDEMPOTENCY_KEY_REUSED",
+  "message": "This idempotency key was already used with different request parameters",
+  "traceId": "2a7a2a2762e4441180753363a33920f9"
+}

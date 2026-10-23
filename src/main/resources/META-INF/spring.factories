@@ -1,0 +1,2 @@
+org.springframework.boot.EnvironmentPostProcessor=\
+dev.loyalty.platform.bootstrap.ProductionProfileGuard

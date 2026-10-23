@@ -1,0 +1,5 @@
+{
+  "idempotencyKey": "2da30d02-958a-49c8-96ac-741a9e14c8f0",
+  "commandType": "PURCHASE",
+  "locationId": "660d513f-e7b8-48ab-aaf6-9950504b0503"
+}

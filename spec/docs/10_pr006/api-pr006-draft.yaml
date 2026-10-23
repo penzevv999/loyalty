@@ -1,0 +1,378 @@
+openapi: 3.1.0
+info:
+  title: PR-006 Loyalty HTTP draft
+  version: 0.0.0-draft
+  description: >
+    DRAFT — NOT APPROVED FOR IMPLEMENTATION.
+    DRAFT — ARCHITECT REVIEW REQUIRED.
+    This file records a proposed mapping of the historical API-01 paths.
+    It does not approve controllers, persistence, or production exposure.
+    No operation in this document is implemented.
+    Every operation requires the opaque staff bearer. That requirement does
+    not replace membership credential proof or authorization for the operation.
+    No operation is anonymously callable.
+security:
+  - opaqueStaffBearer: []
+servers: []
+tags:
+  - name: draft
+    description: Unapproved contract candidates
+paths:
+  /v1/organizations/{organizationId}/locations/{locationId}/loyalty/member-contexts:
+    post:
+      tags: [draft]
+      operationId: draftIssueMemberContext
+      summary: BLOCKED BY CREDENTIAL. NOT APPROVED.
+      x-pr006-status: BLOCKED_BY_CREDENTIAL
+      security:
+        - opaqueStaffBearer: []
+      description: >
+        Intended actor is an assigned BARISTA. Staff id comes from the opaque
+        bearer principal. Membership credential proof is a separate check.
+        Membership UUID is not proof. No TTL is specified here.
+      parameters:
+        - $ref: "#/components/parameters/OrganizationId"
+        - $ref: "#/components/parameters/LocationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CredentialPresentation"
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/AccessDenied"
+        "422":
+          $ref: "#/components/responses/Validation"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default:
+          description: Success is intentionally unspecified until an ADR defines context issuance.
+  /v1/organizations/{organizationId}/locations/{locationId}/loyalty/member-state:
+    post:
+      tags: [draft]
+      operationId: draftReadPersistedMemberState
+      summary: DESIGN CANDIDATE for persisted balance only. NOT APPROVED.
+      x-pr006-status: DESIGN_CANDIDATE
+      security:
+        - opaqueStaffBearer: []
+      description: >
+        Not a pointsAvailable endpoint. The response is persisted AccountState
+        for one asset. It must not trigger expiry and must not rename balance
+        to pointsAvailable. Bearer authentication does not replace context proof.
+      parameters:
+        - $ref: "#/components/parameters/OrganizationId"
+        - $ref: "#/components/parameters/LocationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContextReadRequest"
+      responses:
+        "200":
+          description: Unapproved persisted projection. Not spendable points.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersistedAccountState"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/AccessDenied"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Validation"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/organizations/{organizationId}/locations/{locationId}/loyalty/purchases:
+    post:
+      tags: [draft]
+      operationId: draftHistoricalPurchase
+      summary: BLOCKED BY PAYMENT DECISION. NOT APPROVED.
+      x-pr006-status: BLOCKED_BY_PAYMENT_DECISION
+      security:
+        - opaqueStaffBearer: []
+      description: >
+        The historical body mixes purchase and redemption fields. D-03 forbids
+        one HTTP request from invoking any financial command when the body asks
+        for more than one. D-02 is open, so no purchase write is permitted.
+        This blocked operation still requires the opaque staff bearer.
+      parameters:
+        - $ref: "#/components/parameters/OrganizationId"
+        - $ref: "#/components/parameters/LocationId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default:
+          description: No success response is approved.
+  /v1/organizations/{organizationId}/locations/{locationId}/loyalty/reward-redemptions:
+    post:
+      tags: [draft]
+      operationId: draftRewardRedemption
+      summary: BLOCKED BY CREDENTIAL. NOT APPROVED.
+      x-pr006-status: BLOCKED_BY_CREDENTIAL
+      security:
+        - opaqueStaffBearer: []
+      description: >
+        If later approved, this path maps to exactly one redeemRewards command.
+        It does not calculate rewards in HTTP. Bearer authentication does not
+        replace membership credential proof.
+      parameters:
+        - $ref: "#/components/parameters/OrganizationId"
+        - $ref: "#/components/parameters/LocationId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default:
+          description: No success response is approved.
+  /v1/organizations/{organizationId}/loyalty/operations/{operationId}/cancellations:
+    post:
+      tags: [draft]
+      operationId: draftCancellation
+      summary: BLOCKED BY MISSING DOMAIN COMMAND. DEFERRED. NOT APPROVED.
+      x-pr006-status: BLOCKED_BY_MISSING_DOMAIN_COMMAND
+      security:
+        - opaqueStaffBearer: []
+      description: >
+        A CANCEL check constraint is not an executor. This deferred operation
+        is still not anonymously callable.
+      parameters:
+        - $ref: "#/components/parameters/OrganizationId"
+        - $ref: "#/components/parameters/OperationId"
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default:
+          description: No cancellation contract is approved.
+  /v1/organizations/{organizationId}/loyalty/operations/{operationId}:
+    get:
+      tags: [draft]
+      operationId: draftGetOperation
+      summary: DESIGN CANDIDATE. NOT APPROVED.
+      x-pr006-status: DESIGN_CANDIDATE
+      security:
+        - opaqueStaffBearer: []
+      description: No HTTP reader exists. effectiveStatus CANCELLED cannot be computed.
+      parameters:
+        - $ref: "#/components/parameters/OrganizationId"
+        - $ref: "#/components/parameters/OperationId"
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default:
+          description: No success schema is approved.
+  /v1/organizations/{organizationId}/loyalty/requests/status:
+    post:
+      tags: [draft]
+      operationId: draftRequestStatus
+      summary: NOT APPROVED.
+      x-pr006-status: NOT_APPROVED
+      security:
+        - opaqueStaffBearer: []
+      description: >
+        Request status is not internal idempotent replay. No request-status
+        service exists. A NOT_FOUND body is not an established response of that
+        service. This unapproved operation still requires the opaque staff bearer.
+      parameters:
+        - $ref: "#/components/parameters/OrganizationId"
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        default:
+          description: No status service is approved.
+components:
+  securitySchemes:
+    opaqueStaffBearer:
+      type: http
+      scheme: bearer
+      description: >
+        Existing opaque staff access token issued by PR-002.
+        This is not a JWT, not a cookie, and not Basic authentication.
+        Presenting this token authenticates Staff only.
+        It does not prove membership presentation and it does not authorize
+        a particular loyalty operation.
+  parameters:
+    OrganizationId:
+      name: organizationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    LocationId:
+      name: locationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    OperationId:
+      name: operationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: '^[!-~]{1,128}$'
+        description: >
+          Matches PR-005 IdempotencyKey: length 1 through 128 and characters
+          U+0021 through U+007E. Spaces and control characters are invalid.
+          The value "A B" does not match.
+  responses:
+    BadRequest:
+      description: >
+        Existing handler behavior for MethodArgumentTypeMismatchException,
+        including a malformed path UUID. HTTP 400 and public code BAD_REQUEST.
+        This is not the JSON-body validation outcome.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+    Unauthenticated:
+      description: Bearer missing, expired, revoked, or staff inactive.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+    AccessDenied:
+      description: Authenticated staff is not allowed to perform the operation.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+    NotFound:
+      description: Tenant-scoped resource is not disclosed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+    Validation:
+      description: >
+        JSON body that cannot be read, or Jakarta bean validation.
+        HTTP 422 and public code VALIDATION_ERROR.
+        Path type mismatch remains HTTP 400.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+    InternalError:
+      description: >
+        Redacted server-owned failure. HTTP 500 and public code INTERNAL_ERROR.
+        traceId is retained. The body does not expose SQLSTATE, raw rules,
+        balances, internal UUIDs, or financial snapshots, and it does not
+        recommend immediate automatic replay.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+    ServiceUnavailable:
+      description: >
+        HTTP 503 with the existing ErrorBody. Used for a known temporary
+        dependency or transient conflict. This response does not approve the
+        operation and does not introduce HTTP 429.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+  schemas:
+    ErrorBody:
+      type: object
+      additionalProperties: false
+      required: [code, message, traceId]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        traceId:
+          type: string
+          format: uuid
+    CredentialPresentation:
+      type: object
+      additionalProperties: false
+      required: [cardCredential]
+      properties:
+        cardCredential:
+          type: string
+          description: Opaque provider material. Not a membership UUID and not a staff bearer.
+    ContextReadRequest:
+      type: object
+      additionalProperties: false
+      required: [memberContextToken, assetType]
+      properties:
+        memberContextToken:
+          type: string
+        assetType:
+          type: string
+          enum: [POINTS, STAMPS]
+    PersistedAccountState:
+      type: object
+      additionalProperties: false
+      required: [organizationId, membershipId, assetType, accountId, balance, version]
+      properties:
+        organizationId:
+          type: string
+          format: uuid
+        membershipId:
+          type: string
+          format: uuid
+        assetType:
+          type: string
+          enum: [POINTS, STAMPS]
+        accountId:
+          type: [string, "null"]
+          format: uuid
+          description: >
+            UUID string when the account row exists. JSON null when it does not.
+            The field is required and must not be omitted. A missing account uses
+            null, balance 0, and version 0. Do not substitute a synthetic UUID.
+        balance:
+          type: integer
+          format: int64
+          description: Persisted balance. Not points available to spend.
+        version:
+          type: integer
+          format: int64
+          description: Persisted account version. Zero when no account row exists.
