@@ -13,9 +13,10 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every job receives this token. Checkout, Gradle, and actions/upload-artifact
+# use it. No write permission is granted.
 permissions:
   contents: read
-  actions: write
 
 jobs:
   test:

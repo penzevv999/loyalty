@@ -36,11 +36,10 @@ Workflow `.github/workflows/ci.yml`:
 - Java 21 Temurin, Gradle Wrapper, `./gradlew clean test bootJar --no-daemon`;
 - ноль JUnit-тестов, failure или error завершают job ошибкой;
 - JUnit XML хранится 3 дня и не загружается, если в отчёте найден признак секрета;
-- `contents: read`; `actions: write` нужен только для загрузки artifact;
 - production secrets, packages и deployments отсутствуют;
 - GitHub Environments нет, поэтому workflow некуда публиковать production.
 
-`actions: write` не даёт право менять содержимое репозитория и не даёт workflow одобрять pull request. Репозиторный default token остаётся `read`, `can_approve_pull_request_reviews` выключен.
+Токен workflow задан только на уровне workflow и равен `contents: read`. Отдельного блока permissions у job нет. `actions: write` и любые другие write-права не запрашиваются. Checkout, Gradle и `actions/upload-artifact` используют этот `GITHUB_TOKEN`. Artifact называется `junit-xml` и содержит только `build/test-results/test/*.xml`. Пустой набор XML завершает upload ошибкой. Ноль тестов, failure или error завершают шаг сводки, поэтому job не становится SUCCESS. Репозиторный default token остаётся `read`, `can_approve_pull_request_reviews` выключен.
 
 Разрешены только официальные actions GitHub (`github_owned_allowed`), с обязательным полным SHA. Сторонние и verified Marketplace actions не разрешены.
 
