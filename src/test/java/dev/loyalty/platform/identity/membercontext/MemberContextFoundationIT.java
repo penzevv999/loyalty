@@ -660,6 +660,222 @@ class MemberContextFoundationIT {
     }
 
     @Test
+    void revokedBaristaRoleDeniesCheckpointWithoutFinancialChange() {
+        Shop shop = shop();
+        IssuedMemberContext issued = proofs.issue(prepare(shop, credential(shop)).command(), POLICY);
+        Financial before = nonemptyFinancial();
+        jdbc.update("""
+                update organizations.staff_role
+                set status = 'REVOKED', revoked_at = clock_timestamp()
+                where organization_id = ? and staff_user_id = ? and role = 'BARISTA'
+                """, shop.org(), shop.staff());
+
+        assertThatThrownBy(() -> proofs.requireUsable(use(shop, issued.token())))
+                .isInstanceOf(MemberContextDenied.class);
+        assertThat(financial()).isEqualTo(before);
+        assertThat(before.ledger()).isNotEqualTo("[]");
+        assertThat(before.accounts()).isNotEqualTo("[]");
+        assertThat(before.lots()).isNotEqualTo("[]");
+        assertThat(before.cycles()).isNotEqualTo("[]");
+        assertThat(before.rewards()).isNotEqualTo("[]");
+        assertThat(before.operations()).isNotEqualTo("[]");
+        assertThat(before.outbox()).isNotEqualTo("[]");
+    }
+
+    @Test
+    void authorizedCheckpointAcceptsOnlyTheBoundLiveContext() {
+        String version = jdbc.queryForObject("select version()", String.class);
+        System.out.println("PR006_B2_PG_VERSION " + version);
+        assertThat(version).contains("PostgreSQL 17");
+        Shop shop = shop();
+        IssuedMemberContext issued = proofs.issue(prepare(shop, credential(shop)).command(), POLICY);
+        Financial before = nonemptyFinancial();
+
+        proofs.requireUsable(use(shop, issued.token()));
+
+        assertThat(financial()).isEqualTo(before);
+    }
+
+    @Test
+    void revokedAssignmentDisabledStaffAndInactiveTenantStateDenyCheckpoint() {
+        IssuedContext revokedAssignment = issuedShop();
+        jdbc.update("""
+                update organizations.location_assignment
+                set status = 'INACTIVE', deactivated_at = clock_timestamp()
+                where organization_id = ? and staff_user_id = ? and location_id = ?
+                """, revokedAssignment.shop().org(), revokedAssignment.shop().staff(), revokedAssignment.shop().location());
+        deny(revokedAssignment);
+
+        IssuedContext disabled = issuedShop();
+        jdbc.update("update identity.staff_user set status = 'DISABLED' where id = ?", disabled.shop().staff());
+        deny(disabled);
+
+        IssuedContext suspended = issuedShop();
+        jdbc.update("""
+                update organizations.organization
+                set approval_status = 'SUSPENDED', updated_at = clock_timestamp(), version = version + 1
+                where id = ?
+                """, suspended.shop().org());
+        deny(suspended);
+
+        IssuedContext archived = issuedShop();
+        jdbc.update("""
+                update organizations.location
+                set lifecycle_status = 'ARCHIVED', archived_at = clock_timestamp(),
+                    updated_at = clock_timestamp(), version = version + 1
+                where id = ?
+                """, archived.shop().location());
+        deny(archived);
+
+        IssuedContext frozen = issuedShop();
+        jdbc.update("""
+                update customers.membership
+                set state = 'FROZEN', frozen_at = clock_timestamp(), freeze_reason = 'SECURITY'
+                where id = ?
+                """, frozen.shop().membership());
+        deny(frozen);
+
+        IssuedContext anonymized = issuedShop();
+        UUID customerId = jdbc.queryForObject(
+                "select customer_id from customers.membership where id = ?", UUID.class, anonymized.shop().membership());
+        jdbc.update("""
+                update customers.customer
+                set status = 'ANONYMIZED', phone_lookup_hmac = null, phone_ciphertext = null,
+                    phone_crypto_key_version = null, display_name = null, updated_at = clock_timestamp()
+                where id = ?
+                """, customerId);
+        deny(anonymized);
+    }
+
+    @Test
+    void logoutCredentialAndContextFailuresDenyCheckpoint() {
+        IssuedContext loggedOut = issuedShop();
+        sessions.logout(loggedOut.shop().token());
+        deny(loggedOut);
+
+        IssuedContext rotated = issuedShop();
+        assertThat(proofs.rotate(rotated.credentialId())).isEqualTo(2L);
+        deny(rotated);
+
+        IssuedContext revokedCredential = issuedShop();
+        jdbc.update("""
+                update identity.membership_credential
+                set status = 'REVOKED', revoked_at = clock_timestamp()
+                where credential_id = ?
+                """, revokedCredential.credentialId());
+        deny(revokedCredential);
+
+        IssuedContext expired = issuedShop();
+        jdbc.update("""
+                update identity.member_context
+                set issued_at = clock_timestamp() - interval '2 seconds',
+                    expires_at = clock_timestamp() - interval '1 second'
+                where id = ?
+                """, expired.issued().contextId());
+        deny(expired);
+
+        IssuedContext revokedContext = issuedShop();
+        jdbc.update("""
+                update identity.member_context set revoked_at = clock_timestamp() where id = ?
+                """, revokedContext.issued().contextId());
+        deny(revokedContext);
+    }
+
+    @Test
+    void wrongSessionTokenTenantAndLocationDenyCheckpoint() {
+        IssuedContext issued = issuedShop();
+        Shop shop = issued.shop();
+        LiveSession otherSession = session(shop.staff());
+        Financial before = nonemptyFinancial();
+
+        proofs.requireUsable(use(shop, issued.issued().token()));
+        assertThatThrownBy(() -> proofs.requireUsable(new ContextUse(
+                new StaffPrincipal(shop.staff(), otherSession.sessionId()),
+                shop.org(), shop.location(), shop.membership(), issued.issued().token())))
+                .isInstanceOf(MemberContextDenied.class);
+        assertThatThrownBy(() -> proofs.requireUsable(new ContextUse(
+                new StaffPrincipal(issuedShop().shop().staff(), shop.sessionId()),
+                shop.org(), shop.location(), shop.membership(), issued.issued().token())))
+                .isInstanceOf(MemberContextDenied.class);
+
+        Shop otherTenant = shop();
+        assertThatThrownBy(() -> proofs.requireUsable(new ContextUse(
+                principal(shop), otherTenant.org(), otherTenant.location(), otherTenant.membership(),
+                issued.issued().token())))
+                .isInstanceOf(MemberContextDenied.class);
+        UUID otherLocation = location(shop);
+        assign(shop, otherLocation);
+        assertThatThrownBy(() -> proofs.requireUsable(new ContextUse(
+                principal(shop), shop.org(), otherLocation, shop.membership(), issued.issued().token())))
+                .isInstanceOf(MemberContextDenied.class);
+        assertThatThrownBy(() -> proofs.requireUsable(use(shop, OpaqueTokens.generate())))
+                .isInstanceOf(MemberContextDenied.class);
+        assertThatThrownBy(() -> proofs.requireUsable(use(shop, shop.membership().toString())))
+                .isInstanceOf(MemberContextDenied.class);
+        assertThat(financial()).isEqualTo(before);
+    }
+
+    @Test
+    void checkpointWaitsForLogoutCredentialContextRoleAndAssignmentCommits() throws Exception {
+        IssuedContext loggedOut = issuedShop();
+        Financial before = nonemptyFinancial();
+        commitWhileBlocked(
+                "select id from identity.staff_session where id = ? for update",
+                "update identity.staff_session set revoked_at = clock_timestamp() where id = ? and revoked_at is null",
+                new UUID[] {loggedOut.shop().sessionId()},
+                () -> proofs.requireUsable(use(loggedOut.shop(), loggedOut.issued().token())));
+
+        IssuedContext rotated = issuedShop();
+        commitWhileBlocked(
+                "select credential_id from identity.membership_credential where credential_id = ? for update",
+                """
+                update identity.membership_credential
+                set epoch = epoch + 1, updated_at = clock_timestamp()
+                where credential_id = ? and status = 'ACTIVE'
+                """,
+                new UUID[] {rotated.credentialId()},
+                () -> proofs.requireUsable(use(rotated.shop(), rotated.issued().token())));
+
+        IssuedContext revokedContext = issuedShop();
+        commitWhileBlocked(
+                "select id from identity.member_context where id = ? for update",
+                "update identity.member_context set revoked_at = clock_timestamp() where id = ? and revoked_at is null",
+                new UUID[] {revokedContext.issued().contextId()},
+                () -> proofs.requireUsable(use(revokedContext.shop(), revokedContext.issued().token())));
+
+        IssuedContext revokedRole = issuedShop();
+        commitWhileBlocked(
+                """
+                select staff_user_id from organizations.staff_role
+                where organization_id = ? and staff_user_id = ? and role = 'BARISTA' for update
+                """,
+                """
+                update organizations.staff_role
+                set status = 'REVOKED', revoked_at = clock_timestamp()
+                where organization_id = ? and staff_user_id = ? and role = 'BARISTA' and status = 'ACTIVE'
+                """,
+                new UUID[] {revokedRole.shop().org(), revokedRole.shop().staff()},
+                () -> proofs.requireUsable(use(revokedRole.shop(), revokedRole.issued().token())));
+
+        IssuedContext revokedAssignment = issuedShop();
+        commitWhileBlocked(
+                """
+                select staff_user_id from organizations.location_assignment
+                where organization_id = ? and staff_user_id = ? and location_id = ? for update
+                """,
+                """
+                update organizations.location_assignment
+                set status = 'INACTIVE', deactivated_at = clock_timestamp()
+                where organization_id = ? and staff_user_id = ? and location_id = ? and status = 'ACTIVE'
+                """,
+                new UUID[] {
+                    revokedAssignment.shop().org(), revokedAssignment.shop().staff(), revokedAssignment.shop().location()
+                },
+                () -> proofs.requireUsable(use(revokedAssignment.shop(), revokedAssignment.issued().token())));
+        assertThat(financial()).isEqualTo(before);
+    }
+
+    @Test
     void issuanceAtAnotherLocationReplacesThePreviousContext() {
         Shop shop = shop();
         UUID credential = credential(shop);
@@ -740,6 +956,61 @@ class MemberContextFoundationIT {
 
     private ContextUse use(Shop shop, String token) {
         return new ContextUse(principal(shop), shop.org(), shop.location(), shop.membership(), token);
+    }
+
+    private IssuedContext issuedShop() {
+        Shop shop = shop();
+        UUID credentialId = credential(shop);
+        return new IssuedContext(shop, proofs.issue(prepare(shop, credentialId).command(), POLICY), credentialId);
+    }
+
+    private void deny(IssuedContext issued) {
+        Financial before = nonemptyFinancial();
+        assertThatThrownBy(() -> proofs.requireUsable(use(issued.shop(), issued.issued().token())))
+                .isInstanceOf(MemberContextDenied.class);
+        assertThat(financial()).isEqualTo(before);
+    }
+
+    private void commitWhileBlocked(String lockSql, String updateSql, UUID[] keys, Runnable checkpoint)
+            throws Exception {
+        try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            int pid;
+            try (PreparedStatement statement = connection.prepareStatement("select pg_backend_pid()")) {
+                try (ResultSet rows = statement.executeQuery()) {
+                    rows.next();
+                    pid = rows.getInt(1);
+                }
+            }
+            bind(connection, lockSql, keys);
+            ExecutorService pool = Executors.newSingleThreadExecutor();
+            try {
+                Future<?> attempt = pool.submit(checkpoint);
+                waitUntil(() -> !blockedBy(pid).isEmpty(), () -> "checkpoint was not blocked: " + blockers());
+                bind(connection, updateSql, keys);
+                connection.commit();
+                assertThat(unwrap(attempt)).isInstanceOf(MemberContextDenied.class);
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+    }
+
+    private static void bind(Connection connection, String sql, UUID[] keys) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            for (int index = 0; index < keys.length; index++) {
+                statement.setObject(index + 1, keys[index]);
+            }
+            if (sql.stripLeading().regionMatches(true, 0, "select", 0, 6)) {
+                try (ResultSet rows = statement.executeQuery()) {
+                    if (!rows.next()) {
+                        throw new IllegalStateException("lock target missing");
+                    }
+                }
+            } else if (statement.executeUpdate() < 1) {
+                throw new IllegalStateException("revocation missed");
+            }
+        }
     }
 
     private static StaffPrincipal principal(Shop shop) {
@@ -901,6 +1172,31 @@ class MemberContextFoundationIT {
                 """, String.class);
     }
 
+    private Financial nonemptyFinancial() {
+        if ("[]".equals(projection("loyalty.ledger_entry"))) {
+            Shop points = shop();
+            Shop stamps = shop();
+            program(points.org(), "POINTS",
+                    "{\"rulesSchemaVersion\":1,\"cashbackPercent\":5,\"maxRedemptionPercent\":50,\"pointsLifetimeDays\":180}");
+            program(stamps.org(), "STAMPS", "{\"rulesSchemaVersion\":1,\"threshold\":1}");
+            loyalty.recordPointsPurchase(new PointsPurchaseCommand(
+                    points.org(), points.location(), points.membership(), points.staff(),
+                    "b2-points-" + points.org(), 100_000, 0));
+            loyalty.recordStampPurchase(new StampPurchaseCommand(
+                    stamps.org(), stamps.location(), stamps.membership(), stamps.staff(),
+                    "b2-stamps-" + stamps.org(), 5_000, 1));
+        }
+        Financial snapshot = financial();
+        assertThat(snapshot.accounts()).isNotEqualTo("[]");
+        assertThat(snapshot.lots()).isNotEqualTo("[]");
+        assertThat(snapshot.cycles()).isNotEqualTo("[]");
+        assertThat(snapshot.rewards()).isNotEqualTo("[]");
+        assertThat(snapshot.ledger()).isNotEqualTo("[]");
+        assertThat(snapshot.operations()).isNotEqualTo("[]");
+        assertThat(snapshot.outbox()).isNotEqualTo("[]");
+        return snapshot;
+    }
+
     private Financial financial() {
         return new Financial(
                 projection("loyalty.account"),
@@ -1011,6 +1307,9 @@ class MemberContextFoundationIT {
 
     private static String sha256(Path path) throws Exception {
         return java.util.HexFormat.of().formatHex(sha256(Files.readAllBytes(path)));
+    }
+
+    private record IssuedContext(Shop shop, IssuedMemberContext issued, UUID credentialId) {
     }
 
     private record Shop(UUID org, UUID staff, UUID membership, UUID location, UUID sessionId, String token) {
