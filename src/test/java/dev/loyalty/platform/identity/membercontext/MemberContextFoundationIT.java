@@ -876,6 +876,179 @@ class MemberContextFoundationIT {
     }
 
     @Test
+    @Timeout(60)
+    void adminGrantKeyShareDoesNotDeadlockWithCheckpointOpenOrIssue() throws Exception {
+        IssuedContext issued = issuedShop();
+        jdbc.update("""
+                insert into organizations.staff_role (organization_id, staff_user_id, role, status)
+                values (?, ?, 'ADMIN', 'ACTIVE')
+                """, issued.shop().org(), issued.shop().staff());
+        Financial before = nonemptyFinancial();
+        Shop shop = issued.shop();
+
+        overlapGrant(shop, () -> proofs.requireUsable(use(shop, issued.issued().token())));
+        proofs.requireUsable(use(shop, issued.issued().token()));
+
+        int challenges = jdbc.queryForObject("select count(*) from identity.credential_challenge", Integer.class);
+        overlapGrant(shop, () -> {
+            OpenedChallenge opened = proofs.openChallenge(new OpenChallenge(
+                    principal(shop), shop.org(), shop.location(), shop.membership(),
+                    issued.credentialId(), MemberContextIssuer.PURPOSE), POLICY);
+            assertThat(opened.challengeId()).isNotNull();
+        });
+        assertThat(jdbc.queryForObject("select count(*) from identity.credential_challenge", Integer.class))
+                .isEqualTo(challenges + 1);
+
+        Prepared renewal = prepare(shop, issued.credentialId());
+        overlapGrant(shop, () -> proofs.issue(renewal.command(), POLICY));
+        assertThat(liveContexts(shop)).isEqualTo(1);
+        assertThat(revoked(issued.issued().contextId())).isTrue();
+        assertThat(financial()).isEqualTo(before);
+    }
+
+    @Test
+    @Timeout(40)
+    void competingCheckpointsSerializeOnOneSession() throws Exception {
+        IssuedContext issued = issuedShop();
+        Financial before = nonemptyFinancial();
+        Runnable checkpoint = () -> proofs.requireUsable(use(issued.shop(), issued.issued().token()));
+        try (Connection role = dataSource.getConnection()) {
+            role.setAutoCommit(false);
+            int rolePid = backendPid(role);
+            bind(role, """
+                    select staff_user_id from organizations.staff_role
+                    where organization_id = ? and staff_user_id = ? and role = 'BARISTA'
+                    for update
+                    """, new UUID[] {issued.shop().org(), issued.shop().staff()});
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            try {
+                Future<?> first = pool.submit(checkpoint);
+                AtomicReference<Integer> holderRef = new AtomicReference<>();
+                waitUntil(() -> {
+                    List<Integer> waiting = jdbc.queryForList("""
+                            select pid from pg_stat_activity
+                            where query like '%staff_role%for share%'
+                              and ? = any(pg_blocking_pids(pid))
+                            """, Integer.class, rolePid);
+                    if (waiting.size() == 1) {
+                        holderRef.set(waiting.get(0));
+                        return true;
+                    }
+                    return false;
+                }, () -> blockers().toString());
+                int holder = holderRef.get();
+                assertKeyShareCompatible(holder, issued.shop().sessionId());
+                Future<?> second = pool.submit(checkpoint);
+                waitUntil(() -> jdbc.queryForObject("""
+                        select count(*) from pg_stat_activity
+                        where query like '%for no key update%'
+                          and ? = any(pg_blocking_pids(pid))
+                        """, Integer.class, holder) == 1, () -> blockers().toString());
+                assertThat(jdbc.queryForObject("""
+                        select query from pg_stat_activity
+                        where query like '%for no key update%' and ? = any(pg_blocking_pids(pid))
+                        """, String.class, holder)).contains("for no key update");
+                assertThat(tupleModes(holder, "staff_session")).noneMatch(mode -> mode.contains("AccessExclusiveLock"));
+                role.commit();
+                assertThat(outcomeOf(first)).isNull();
+                assertThat(outcomeOf(second)).isNull();
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+        proofs.requireUsable(use(issued.shop(), issued.issued().token()));
+        assertThat(financial()).isEqualTo(before);
+    }
+
+    @Test
+    @Timeout(40)
+    void logoutAndSessionKeyChangesWaitForMemberContextLock() throws Exception {
+        IssuedContext issued = issuedShop();
+        Financial before = nonemptyFinancial();
+        Shop shop = issued.shop();
+        UUID sessionId = shop.sessionId();
+        try (Connection role = dataSource.getConnection()) {
+            role.setAutoCommit(false);
+            int rolePid = backendPid(role);
+            bind(role, """
+                    select staff_user_id from organizations.staff_role
+                    where organization_id = ? and staff_user_id = ? and role = 'BARISTA'
+                    for update
+                    """, new UUID[] {shop.org(), shop.staff()});
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            try {
+                Future<?> checkpoint = pool.submit(() -> proofs.requireUsable(use(shop, issued.issued().token())));
+                waitUntil(() -> !blockedBy(rolePid).isEmpty(), () -> blockers().toString());
+                int holder = waiterPid(rolePid);
+                assertKeyShareCompatible(holder, sessionId);
+                assertMutationBlocked(holder, "delete from identity.staff_session where id = ?", sessionId);
+                assertMutationBlocked(holder,
+                        "update identity.staff_session set id = ? where id = ?", UUID.randomUUID(), sessionId);
+                Future<?> logout = pool.submit(() -> sessions.logout(shop.token()));
+                waitUntil(() -> !blockedBy(holder).isEmpty(), () -> blockers().toString());
+                role.commit();
+                assertThat(outcomeOf(checkpoint)).isNull();
+                assertThat(outcomeOf(logout)).isNull();
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+        assertThat(jdbc.queryForObject(
+                "select id from identity.staff_session where id = ?", UUID.class, sessionId)).isEqualTo(sessionId);
+        assertThat(jdbc.queryForObject(
+                "select revoked_at is not null from identity.staff_session where id = ?", Boolean.class, sessionId))
+                .isTrue();
+        assertThatThrownBy(() -> proofs.requireUsable(use(shop, issued.issued().token())))
+                .isInstanceOf(MemberContextDenied.class);
+        assertThat(financial()).isEqualTo(before);
+    }
+
+    @Test
+    @Timeout(40)
+    void contextExpiryDuringRoleWaitDeniesCheckpoint() throws Exception {
+        denyAfterExpiryWait("member_context", true);
+    }
+
+    @Test
+    @Timeout(40)
+    void sessionExpiryDuringRoleWaitDeniesCheckpoint() throws Exception {
+        denyAfterExpiryWait("staff_session", true);
+    }
+
+    @Test
+    @Timeout(40)
+    void contextExpiryDuringContextLockWaitDeniesCheckpoint() throws Exception {
+        denyAfterExpiryWait("member_context", false);
+    }
+
+    @Test
+    @Timeout(40)
+    void sessionExpiryDuringSessionLockWaitDeniesCheckpoint() throws Exception {
+        denyAfterExpiryWait("staff_session", false);
+    }
+
+    @Test
+    @Timeout(40)
+    void checkpointSucceedsWhenExpiryRemainsAfterLockWait() throws Exception {
+        IssuedContext issued = issuedShop();
+        Financial before = nonemptyFinancial();
+        Throwable failure = finishWhileBlocked(
+                """
+                select staff_user_id from organizations.staff_role
+                where organization_id = ? and staff_user_id = ? and role = 'BARISTA'
+                for update
+                """,
+                new UUID[] {issued.shop().org(), issued.shop().staff()},
+                () -> {
+                    assertThat(stillCurrent(issued)).isTrue();
+                },
+                () -> proofs.requireUsable(use(issued.shop(), issued.issued().token())));
+        assertThat(failure).isNull();
+        proofs.requireUsable(use(issued.shop(), issued.issued().token()));
+        assertThat(financial()).isEqualTo(before);
+    }
+
+    @Test
     void issuanceAtAnotherLocationReplacesThePreviousContext() {
         Shop shop = shop();
         UUID credential = credential(shop);
@@ -993,6 +1166,248 @@ class MemberContextFoundationIT {
             } finally {
                 pool.shutdownNow();
             }
+        }
+    }
+
+    private void denyAfterExpiryWait(String subject, boolean roleLock) throws Exception {
+        IssuedContext issued = issuedShop();
+        Financial before = nonemptyFinancial();
+        String table = "member_context".equals(subject) ? "identity.member_context" : "identity.staff_session";
+        UUID id = "member_context".equals(subject) ? issued.issued().contextId() : issued.shop().sessionId();
+        jdbc.update("update " + table + " set expires_at = clock_timestamp() + interval '5 seconds' where id = ?", id);
+        String lockSql;
+        UUID[] keys;
+        if (roleLock) {
+            lockSql = """
+                    select staff_user_id from organizations.staff_role
+                    where organization_id = ? and staff_user_id = ? and role = 'BARISTA'
+                    for update
+                    """;
+            keys = new UUID[] {issued.shop().org(), issued.shop().staff()};
+        } else if ("member_context".equals(subject)) {
+            lockSql = "select id from identity.member_context where id = ? for update";
+            keys = new UUID[] {issued.issued().contextId()};
+        } else {
+            lockSql = "select id from identity.staff_session where id = ? for update";
+            keys = new UUID[] {issued.shop().sessionId()};
+        }
+        Throwable failure = finishWhileBlocked(lockSql, keys, () -> waitUntil(
+                () -> !stillCurrent(issued), () -> "database clock did not pass expiry"),
+                () -> proofs.requireUsable(use(issued.shop(), issued.issued().token())));
+        assertThat(failure).isInstanceOf(MemberContextDenied.class);
+        assertThat(financial()).isEqualTo(before);
+    }
+
+    private boolean stillCurrent(IssuedContext issued) {
+        Boolean sessionLive = jdbc.queryForObject("""
+                select expires_at > clock_timestamp() and revoked_at is null
+                from identity.staff_session where id = ?
+                """, Boolean.class, issued.shop().sessionId());
+        Boolean contextLive = jdbc.queryForObject("""
+                select expires_at > clock_timestamp() and revoked_at is null
+                from identity.member_context where id = ?
+                """, Boolean.class, issued.issued().contextId());
+        return Boolean.TRUE.equals(sessionLive) && Boolean.TRUE.equals(contextLive);
+    }
+
+    private void overlapGrant(Shop shop, Runnable memberPath) throws Exception {
+        int grants = jdbc.queryForObject(
+                "select count(*) from identity.admin_grant where staff_session_id = ?", Integer.class, shop.sessionId());
+        try (Connection grant = dataSource.getConnection()) {
+            grant.setAutoCommit(false);
+            try (java.sql.Statement timeout = grant.createStatement()) {
+                timeout.execute("set lock_timeout = '2s'");
+            }
+            int grantPid = backendPid(grant);
+            long deadlocksBefore = jdbc.queryForObject(
+                    "select deadlocks from pg_stat_database where datname = current_database()", Long.class);
+            bind(grant, "select id from organizations.organization where id = ? for update", new UUID[] {shop.org()});
+            ExecutorService pool = Executors.newSingleThreadExecutor();
+            try {
+                Future<?> attempt = pool.submit(memberPath);
+                waitUntil(() -> !blockedBy(grantPid).isEmpty(), () -> "member path was not blocked: " + blockers());
+                int memberPid = waiterPid(grantPid);
+                insertGrant(grant, shop.sessionId(), shop.org());
+                assertKeyShareCompatible(memberPid, shop.sessionId());
+                assertThat(jdbc.queryForObject(
+                        "select cardinality(pg_blocking_pids(?))", Integer.class, grantPid)).isZero();
+                if (blockedBy(grantPid).isEmpty()) {
+                    long deadlocks = jdbc.queryForObject(
+                            "select deadlocks from pg_stat_database where datname = current_database()", Long.class);
+                    throw new AssertionError("grant insert removed the waiting member path: deadlocks "
+                            + deadlocksBefore + "->" + deadlocks + " cause=" + failureText(outcomeOf(attempt)));
+                }
+                grant.commit();
+                assertThat(outcomeOf(attempt)).isNull();
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+        assertThat(jdbc.queryForObject(
+                "select count(*) from identity.admin_grant where staff_session_id = ?", Integer.class, shop.sessionId()))
+                .isEqualTo(grants + 1);
+    }
+
+    private static void insertGrant(Connection grant, UUID sessionId, UUID organizationId) throws SQLException {
+        byte[] digest = new byte[32];
+        ThreadLocalRandom.current().nextBytes(digest);
+        try (PreparedStatement statement = grant.prepareStatement("""
+                insert into identity.admin_grant
+                    (staff_session_id, token_sha256, scope_type, organization_id, created_at, expires_at)
+                select ?, ?, 'ORGANIZATION', ?, created, created + interval '5 minutes'
+                from (select clock_timestamp() as created) clock
+                """)) {
+            statement.setObject(1, sessionId);
+            statement.setBytes(2, digest);
+            statement.setObject(3, organizationId);
+            if (statement.executeUpdate() != 1) {
+                throw new SQLException("admin grant was not inserted", "02000");
+            }
+        } catch (SQLException failure) {
+            throw new SQLException("admin grant sqlstate=" + failure.getSQLState(), failure.getSQLState(), failure);
+        }
+    }
+
+    private void assertMutationBlocked(int holderPid, String sql, UUID... keys) throws Exception {
+        try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            int pid = backendPid(connection);
+            ExecutorService pool = Executors.newSingleThreadExecutor();
+            try {
+                Future<?> attempt = pool.submit(() -> {
+                    try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                        for (int index = 0; index < keys.length; index++) {
+                            statement.setObject(index + 1, keys[index]);
+                        }
+                        statement.executeUpdate();
+                    } catch (SQLException failure) {
+                        throw new IllegalStateException(failure.getSQLState(), failure);
+                    }
+                });
+                waitUntil(() -> blockedBy(holderPid).stream().anyMatch(row -> row.startsWith(pid + " ")),
+                        () -> "mutation was not blocked: " + blockers());
+                assertThat(jdbc.queryForObject("select pg_cancel_backend(?)", Boolean.class, pid)).isTrue();
+                Throwable failure = outcomeOf(attempt);
+                assertThat(failure).isInstanceOf(IllegalStateException.class);
+                assertThat(failure.getMessage()).isEqualTo("57014");
+                connection.rollback();
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+    }
+
+    private Throwable finishWhileBlocked(String lockSql, UUID[] keys, Runnable whileBlocked, Runnable checkpoint)
+            throws Exception {
+        try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            int pid = backendPid(connection);
+            bind(connection, lockSql, keys);
+            ExecutorService pool = Executors.newSingleThreadExecutor();
+            try {
+                Future<?> attempt = pool.submit(checkpoint);
+                waitUntil(() -> !blockedBy(pid).isEmpty(), () -> "checkpoint was not blocked: " + blockers());
+                whileBlocked.run();
+                connection.commit();
+                return outcomeOf(attempt);
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+    }
+
+    private void assertKeyShareCompatible(int holderPid, UUID sessionId) throws Exception {
+        try (Connection probe = dataSource.getConnection()) {
+            probe.setAutoCommit(false);
+            try (java.sql.Statement timeout = probe.createStatement()) {
+                timeout.execute("set lock_timeout = '2s'");
+            }
+            int probePid = backendPid(probe);
+            ExecutorService pool = Executors.newSingleThreadExecutor();
+            try {
+                Future<?> attempt = pool.submit(() -> {
+                    try (PreparedStatement statement = probe.prepareStatement(
+                            "select id from identity.staff_session where id = ? for key share")) {
+                        statement.setObject(1, sessionId);
+                        try (ResultSet rows = statement.executeQuery()) {
+                            if (!rows.next()) {
+                                throw new IllegalStateException("session missing");
+                            }
+                        }
+                    } catch (SQLException failure) {
+                        throw new IllegalStateException(failure.getSQLState(), failure);
+                    }
+                });
+                waitUntil(() -> attempt.isDone()
+                                || blockedBy(holderPid).stream().anyMatch(row -> row.startsWith(probePid + " ")),
+                        () -> "key share did not finish: " + blockers());
+                if (blockedBy(holderPid).stream().anyMatch(row -> row.startsWith(probePid + " "))) {
+                    jdbc.queryForObject("select pg_cancel_backend(?)", Boolean.class, probePid);
+                    outcomeOf(attempt);
+                    throw new AssertionError("FOR KEY SHARE waited behind session lock " + holderPid
+                            + " locks=" + tupleModes(holderPid, "staff_session"));
+                }
+                Throwable failure = outcomeOf(attempt);
+                if (failure != null) {
+                    throw new AssertionError("FOR KEY SHARE failed: " + failure.getMessage(), failure);
+                }
+                probe.rollback();
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+    }
+
+    private List<String> tupleModes(int pid, String table) {
+        return jdbc.queryForList("""
+                select l.locktype || ':' || coalesce(n.nspname || '.' || c.relname, '?')
+                    || ':' || l.mode || ':' || l.granted
+                from pg_locks l
+                left join pg_class c on c.oid = l.relation
+                left join pg_namespace n on n.oid = c.relnamespace
+                where l.pid = ? and (? = '' or c.relname = ?)
+                """, String.class, pid, table, table);
+    }
+
+    private int waiterPid(int blockerPid) {
+        return jdbc.queryForObject("""
+                select pid from pg_stat_activity
+                where ? = any(pg_blocking_pids(pid))
+                order by pid
+                limit 1
+                """, Integer.class, blockerPid);
+    }
+
+    private static int backendPid(Connection connection) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("select pg_backend_pid()")) {
+            try (ResultSet rows = statement.executeQuery()) {
+                rows.next();
+                return rows.getInt(1);
+            }
+        }
+    }
+
+    private static String failureText(Throwable failure) {
+        StringBuilder text = new StringBuilder();
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            text.append(current.getClass().getSimpleName());
+            if (current instanceof SQLException sql) {
+                text.append(" sqlstate=").append(sql.getSQLState());
+            }
+            if (current.getMessage() != null) {
+                text.append(' ').append(current.getMessage());
+            }
+            text.append(" | ");
+        }
+        return text.toString();
+    }
+
+    private static Throwable outcomeOf(Future<?> future) throws Exception {
+        try {
+            future.get(20, TimeUnit.SECONDS);
+            return null;
+        } catch (ExecutionException failure) {
+            return failure.getCause();
         }
     }
 

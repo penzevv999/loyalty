@@ -88,6 +88,7 @@ public final class MemberContextIssuer {
     /**
      * Authoritative checkpoint for one short transaction. Re-reads the live session, the context row,
      * staff, BARISTA role, location assignment, organization, location, membership, customer, and credential.
+     * After the last row lock, expiry is read again with {@code clock_timestamp()}.
      * A logout or revoke that commits after this method returns is outside the check (Policy A).
      * This method does not call a loyalty command.
      */
@@ -284,6 +285,7 @@ public final class MemberContextIssuer {
                 || !credential.membershipId().equals(context.membershipId())) {
             throw new MemberContextDenied();
         }
+        requireCurrentExpiry(session.sessionId(), context.id());
     }
 
     private long rotateLocked(UUID credentialId) {
@@ -311,7 +313,7 @@ public final class MemberContextIssuer {
                 where id = :id
                   and revoked_at is null
                   and expires_at > clock_timestamp()
-                for update
+                for no key update
                 """)
                 .param("id", principal.sessionId())
                 .query((rs, row) -> new LockedSession(
@@ -323,6 +325,27 @@ public final class MemberContextIssuer {
             throw new MemberContextDenied();
         }
         return session;
+    }
+
+    private void requireCurrentExpiry(UUID sessionId, UUID contextId) {
+        Boolean current = jdbc.sql("""
+                select s.expires_at > clock_timestamp()
+                   and c.expires_at > clock_timestamp()
+                from identity.staff_session s
+                cross join identity.member_context c
+                where s.id = :sessionId
+                  and c.id = :contextId
+                  and s.revoked_at is null
+                  and c.revoked_at is null
+                """)
+                .param("sessionId", sessionId)
+                .param("contextId", contextId)
+                .query(Boolean.class)
+                .optional()
+                .orElse(false);
+        if (!current) {
+            throw new MemberContextDenied();
+        }
     }
 
     private void requireEligible(UUID organizationId, UUID locationId, UUID membershipId, UUID staffUserId) {
