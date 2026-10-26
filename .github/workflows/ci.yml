@@ -2,16 +2,126 @@ name: ci
 
 on:
   push:
+    branches:
+      - main
   pull_request:
+    branches:
+      - main
+
+# Cancel an outdated pull request run. A run already in progress on main is left alone.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Every job receives this token. Checkout, Gradle, and actions/upload-artifact
+# use it. No write permission is granted.
+permissions:
+  contents: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Java 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
           java-version: "21"
-      - name: Test
-        run: ./gradlew clean test --no-daemon
+
+      - name: Test and bootJar
+        run: |
+          ./gradlew clean test bootJar --no-daemon
+          find build/libs -type f -name '*.jar' ! -name '*-plain.jar' -print
+          find build/libs -type f -name '*.jar' ! -name '*-plain.jar' | grep -q .
+
+      - name: JUnit summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          root = Path("build/test-results/test")
+          files = sorted(root.glob("*.xml")) if root.is_dir() else []
+          tests = failures = errors = skipped = 0
+          for path in files:
+              node = ET.parse(path).getroot()
+              suites = [node] if node.tag == "testsuite" else node.findall("testsuite")
+              for suite in suites:
+                  tests += int(suite.attrib.get("tests", "0"))
+                  failures += int(suite.attrib.get("failures", "0"))
+                  errors += int(suite.attrib.get("errors", "0"))
+                  skipped += int(suite.attrib.get("skipped", "0"))
+
+          libs = Path("build/libs")
+          jars = []
+          if libs.is_dir():
+              jars = sorted(
+                  path.name for path in libs.glob("*.jar") if not path.name.endswith("-plain.jar")
+              )
+
+          lines = [
+              "## CI test summary",
+              "",
+              f"- tests: {tests}",
+              f"- failures: {failures}",
+              f"- errors: {errors}",
+              f"- skipped: {skipped}",
+              f"- junit files: {len(files)}",
+              f"- bootJar: {', '.join(jars) if jars else 'not produced'}",
+              "",
+          ]
+          text = "\n".join(lines)
+          print(text)
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as handle:
+                  handle.write(text)
+          if not files or tests == 0 or failures or errors:
+              sys.exit(1)
+          PY
+
+      - name: Reject secrets in test reports
+        id: report_secrets
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          root = Path("build/test-results/test")
+          files = sorted(root.glob("*.xml")) if root.is_dir() else []
+          patterns = [
+              ("private-key", re.compile(r"-----BEGIN (?:OPENSSH |RSA |EC |DSA )?PRIVATE KEY-----")),
+              ("github-token", re.compile(r"ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}")),
+              ("aws-access-key", re.compile(r"AKIA[0-9A-Z]{16}")),
+          ]
+          hits = []
+          for path in files:
+              text = path.read_text(errors="replace")
+              for name, pattern in patterns:
+                  if pattern.search(text):
+                      hits.append(f"{path.name}: {name}")
+          if hits:
+              print("Test reports matched secret patterns:")
+              print("\n".join(hits))
+              sys.exit(1)
+          print(f"secret-scan files={len(files)} hits=0")
+          PY
+
+      - name: Upload JUnit XML
+        if: steps.report_secrets.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-xml
+          path: build/test-results/test/*.xml
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 9
