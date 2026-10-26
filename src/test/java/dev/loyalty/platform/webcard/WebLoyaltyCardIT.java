@@ -76,13 +76,19 @@ class WebLoyaltyCardIT {
                 .andExpect(header().string("Content-Security-Policy", containsString("style-src 'unsafe-inline'")))
                 .andExpect(header().string("Content-Security-Policy", containsString("script-src 'none'")))
                 .andExpect(content().string(containsString("width=device-width")))
-                .andExpect(content().string(containsString("430px")))
-                .andExpect(content().string(containsString("#F8F6F1")))
+                .andExpect(content().string(containsString("card-shell")))
+                .andExpect(content().string(containsString("--shell-max-width: 380px")))
+                .andExpect(content().string(containsString("width: calc(100% - 24px)")))
+                .andExpect(content().string(containsString("#FBF9F5")))
                 .andExpect(content().string(containsString("#272622")))
+                .andExpect(content().string(containsString("box-shadow: 0 10px 30px")))
                 .andExpect(content().string(containsString("Баллы")))
+                .andExpect(content().string(containsString("Карта обновляется после покупки")))
                 .andExpect(content().string(containsString("после подключения")))
+                .andExpect(content().string(not(containsString("Кол-во покупок"))))
+                .andExpect(content().string(not(containsString("data-progress"))))
                 .andExpect(content().string(not(containsString("radial-gradient"))))
-                .andExpect(content().string(not(containsString("box-shadow"))))
+                .andExpect(content().string(not(containsString("th:utext"))))
                 .andExpect(content().string(not(containsString("<svg"))))
                 .andExpect(content().string(not(containsString("Чужая обжарка"))))
                 .andExpect(content().string(not(containsString("99991"))))
@@ -116,8 +122,10 @@ class WebLoyaltyCardIT {
                 .andExpect(content().string(containsString("data-progress=\"6\"")))
                 .andExpect(content().string(containsString("data-threshold=\"8\"")))
                 .andExpect(content().string(containsString("06 / 08")))
+                .andExpect(content().string(containsString("КАРТА ЛОЯЛЬНОСТИ")))
                 .andExpect(content().string(containsString("Кол-во покупок")))
                 .andExpect(content().string(containsString("Ещё 2 до следующей награды")))
+                .andExpect(content().string(containsString("Карта обновляется после покупки")))
                 .andExpect(content().string(containsString("Мои награды")))
                 .andExpect(content().string(containsString("class=\"seg on\"")))
                 .andExpect(content().string(containsString("data-reward-status=\"AVAILABLE\"")))
@@ -205,7 +213,8 @@ class WebLoyaltyCardIT {
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("data-phase=\"inactive\"")))
                 .andExpect(content().string(not(containsString("Скрытая витрина"))))
-                .andExpect(content().string(not(containsString("77"))));
+                .andExpect(content().string(not(containsString("77"))))
+                .andExpect(content().string(not(containsString("Карта обновляется после покупки"))));
     }
 
     @Test
@@ -218,14 +227,16 @@ class WebLoyaltyCardIT {
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("data-phase=\"not-found\"")))
                 .andExpect(content().string(not(containsString("Чужая обжарка"))))
-                .andExpect(content().string(not(containsString("99991"))));
+                .andExpect(content().string(not(containsString("99991"))))
+                .andExpect(content().string(not(containsString("Карта обновляется после покупки"))));
 
         seed.shop(ORG, MEMBERSHIP, "Северная чашка");
         mvc.perform(get("/card"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("data-phase=\"incomplete\"")))
                 .andExpect(content().string(containsString("Северная чашка")))
-                .andExpect(content().string(not(containsString("data-points"))));
+                .andExpect(content().string(not(containsString("data-points"))))
+                .andExpect(content().string(not(containsString("Карта обновляется после покупки"))));
 
         WebCardSeed.Shop shop = new WebCardSeed.Shop(ORG, null, null, MEMBERSHIP, null, null);
         seed.program(shop, "POINTS", WebCardSeed.POINTS_RULES);
@@ -258,6 +269,7 @@ class WebLoyaltyCardIT {
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("data-phase=\"error\"")))
                 .andExpect(content().string(containsString("Не удалось показать карту")))
+                .andExpect(content().string(not(containsString("Карта обновляется после покупки"))))
                 .andExpect(content().string(not(containsString("data-points"))))
                 .andExpect(content().string(not(containsString("PSQLException"))))
                 .andExpect(content().string(not(containsString(shop.contactEmail()))));

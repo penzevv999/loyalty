@@ -47,7 +47,7 @@ loyalty:
       page-title: "Карта лояльности"
       footer: "Карта обновляется после покупки"
       labels:
-        eyebrow: "Карта лояльности"
+        eyebrow: "КАРТА ЛОЯЛЬНОСТИ"
         points: "Баллы"
         purchase-count: "Кол-во покупок"
         rewards: "Мои награды"

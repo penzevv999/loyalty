@@ -50,7 +50,7 @@ public class WebCardUiProperties {
 
     public static class Labels {
 
-        private String eyebrow = "Карта лояльности";
+        private String eyebrow = "КАРТА ЛОЯЛЬНОСТИ";
         private String points = "Баллы";
         private String purchaseCount = "Кол-во покупок";
         private String rewards = "Мои награды";

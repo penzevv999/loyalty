@@ -70,7 +70,8 @@ class WebCardCopyIT {
                 .andExpect(content().string(containsString("data-phase=\"not-found\"")))
                 .andExpect(content().string(containsString("&lt;script&gt;alert(1)&lt;/script&gt;")))
                 .andExpect(content().string(containsString("&lt;script&gt;t&lt;/script&gt;")))
-                .andExpect(content().string(not(containsString("<script>"))));
+                .andExpect(content().string(not(containsString("<script>"))))
+                .andExpect(content().string(not(containsString("подвал"))));
 
         WebCardSeed seed = new WebCardSeed(jdbc);
         WebCardSeed.Shop shop = seed.shop(ORG, MEMBERSHIP, "Северная чашка");
