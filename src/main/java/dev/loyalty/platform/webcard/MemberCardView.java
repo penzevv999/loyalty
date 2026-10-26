@@ -12,6 +12,7 @@ public record MemberCardView(
         Long stampProgress,
         Integer stampThreshold,
         String stampText,
+        String progressNote,
         Integer stampBarPercent,
         Long historicalPoints,
         String historicalPointsText,
@@ -24,16 +25,16 @@ public record MemberCardView(
     public record RewardLine(String status, String statusText, String label) {
     }
 
-    static MemberCardView notFound() {
-        return bare("not-found", null, "Карта не найдена.");
+    static MemberCardView notFound(String notice) {
+        return bare("not-found", null, notice);
     }
 
-    static MemberCardView inactive() {
-        return bare("inactive", null, "Эта карта сейчас недоступна.");
+    static MemberCardView inactive(String notice) {
+        return bare("inactive", null, notice);
     }
 
-    static MemberCardView error() {
-        return bare("error", null, "Не удалось показать карту. Обновите страницу чуть позже.");
+    static MemberCardView error(String notice) {
+        return bare("error", null, notice);
     }
 
     private static MemberCardView bare(String phase, String organizationName, String notice) {
@@ -42,6 +43,7 @@ public record MemberCardView(
                 organizationName,
                 null,
                 notice,
+                null,
                 null,
                 null,
                 null,

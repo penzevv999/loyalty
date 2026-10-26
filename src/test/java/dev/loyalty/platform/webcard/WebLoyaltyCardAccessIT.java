@@ -10,6 +10,8 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -28,6 +30,11 @@ class WebLoyaltyCardAccessIT {
     @Container
     @ServiceConnection
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17");
+
+    @DynamicPropertySource
+    static void copy(DynamicPropertyRegistry registry) {
+        registry.add("loyalty.web-card.ui.messages.off", () -> "Страница карты выключена. <script>no</script>");
+    }
 
     @Autowired
     MockMvc mvc;
@@ -50,6 +57,8 @@ class WebLoyaltyCardAccessIT {
         mvc.perform(get("/card").param("membershipId", shop.membershipId().toString()))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("выключена")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("&lt;script&gt;no&lt;/script&gt;")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("<script>"))))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("Секретная витрина"))))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("12345"))))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("СекретноеИмяКлиента"))))

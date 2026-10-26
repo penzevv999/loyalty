@@ -24,14 +24,19 @@ public final class JdbcMemberCardReader implements MemberCardReader {
     private final TransactionTemplate transactions;
     private final JdbcClient jdbc;
     private final ObjectMapper json;
+    private final WebCardTexts texts;
 
     public JdbcMemberCardReader(
-            PlatformTransactionManager transactions, JdbcClient jdbc, ObjectMapper json) {
+            PlatformTransactionManager transactions,
+            JdbcClient jdbc,
+            ObjectMapper json,
+            WebCardUiProperties copy) {
         TransactionTemplate template = new TransactionTemplate(transactions);
         template.setReadOnly(true);
         this.transactions = template;
         this.jdbc = jdbc;
         this.json = json;
+        this.texts = new WebCardTexts(copy);
     }
 
     @Override
@@ -114,16 +119,16 @@ public final class JdbcMemberCardReader implements MemberCardReader {
 
     private MemberCardView compose(CardFacts facts) {
         if (facts.organization().isEmpty() || facts.membership().isEmpty()) {
-            return MemberCardView.notFound();
+            return MemberCardView.notFound(texts.notFound());
         }
         OrganizationRow organization = facts.organization().get();
         MembershipRow membership = facts.membership().get();
         if (!"APPROVED".equals(organization.approvalStatus()) || !"ACTIVE".equals(membership.customerStatus())) {
-            return MemberCardView.inactive();
+            return MemberCardView.inactive(texts.inactive());
         }
         ParsedProgram program = parse(facts.program().orElse(null));
         if (program.invalid()) {
-            return MemberCardView.error();
+            return MemberCardView.error(texts.error());
         }
         Long points = balance(facts, "POINTS");
         Long stamps = balance(facts, "STAMPS");
@@ -132,10 +137,10 @@ public final class JdbcMemberCardReader implements MemberCardReader {
             return storedWithoutActiveProgram(organization.displayName(), points, stamps, facts, frozen);
         }
         if ("POINTS".equals(program.type()) && points == null) {
-            return incomplete(organization.displayName(), "Программа: баллы", "Баланс ещё не открыт.", frozen);
+            return incomplete(organization.displayName(), texts.programPoints(), texts.balanceNotOpen(), frozen);
         }
         if ("STAMPS".equals(program.type()) && stamps == null && facts.cycle().isEmpty()) {
-            return incomplete(organization.displayName(), "Программа: штампы", "Баланс ещё не открыт.", frozen);
+            return incomplete(organization.displayName(), texts.programStamps(), texts.balanceNotOpen(), frozen);
         }
         return ready(organization.displayName(), program, points, stamps, facts, frozen);
     }
@@ -143,7 +148,7 @@ public final class JdbcMemberCardReader implements MemberCardReader {
     private MemberCardView storedWithoutActiveProgram(
             String name, Long points, Long stamps, CardFacts facts, boolean frozen) {
         if (points == null && stamps == null) {
-            return incomplete(name, null, "Программа лояльности ещё не настроена.", frozen);
+            return incomplete(name, null, texts.programNotConfigured(), frozen);
         }
         Long progress = facts.cycle().map(CycleRow::progress).orElse(stamps);
         Integer threshold = facts.cycle().map(CycleRow::threshold).orElse(null);
@@ -151,12 +156,13 @@ public final class JdbcMemberCardReader implements MemberCardReader {
                 phase(frozen, false),
                 name,
                 null,
-                "Активная механика не настроена. Показаны только сохранённые значения.",
+                texts.mechanicNotConfigured(),
                 points,
                 text(points),
                 progress,
                 threshold,
                 stampText(progress, threshold),
+                progressNote(progress, threshold),
                 barPercent(progress, threshold),
                 null,
                 null,
@@ -191,13 +197,14 @@ public final class JdbcMemberCardReader implements MemberCardReader {
         return new MemberCardView(
                 phase(frozen, true),
                 name,
-                stampsActive ? "Программа: штампы" : "Программа: баллы",
-                frozen ? "Участие приостановлено. Баланс виден, списание на кассе недоступно." : null,
+                stampsActive ? texts.programStamps() : texts.programPoints(),
+                frozen ? texts.frozen() : null,
                 stampsActive ? null : points,
                 stampsActive ? null : text(points),
                 stampsActive ? shownProgress : null,
                 stampsActive ? shownThreshold : null,
                 stampsActive ? stampText(shownProgress, shownThreshold) : null,
+                stampsActive ? progressNote(shownProgress, shownThreshold) : null,
                 stampsActive ? barPercent(shownProgress, shownThreshold) : null,
                 historicalPoints,
                 text(historicalPoints),
@@ -214,6 +221,7 @@ public final class JdbcMemberCardReader implements MemberCardReader {
                 name,
                 programLine,
                 notice,
+                null,
                 null,
                 null,
                 null,
@@ -290,22 +298,13 @@ public final class JdbcMemberCardReader implements MemberCardReader {
                 .orElse(null);
     }
 
-    private static List<MemberCardView.RewardLine> rewardLines(CardFacts facts) {
+    private List<MemberCardView.RewardLine> rewardLines(CardFacts facts) {
         return facts.rewards().stream()
                 .map(reward -> new MemberCardView.RewardLine(
                         reward.status(),
-                        statusText(reward.status()),
-                        "Награда за " + reward.threshold() + " штампов"))
+                        texts.status(reward.status()),
+                        texts.rewardLabel(reward.threshold())))
                 .toList();
-    }
-
-    private static String statusText(String status) {
-        return switch (status) {
-            case "AVAILABLE" -> "Доступна";
-            case "REDEEMED" -> "Получена";
-            case "REVOKED" -> "Аннулирована";
-            default -> "Неизвестный статус";
-        };
     }
 
     private static String text(Long amount) {
@@ -320,14 +319,21 @@ public final class JdbcMemberCardReader implements MemberCardReader {
         return (int) (bounded * 100 / threshold);
     }
 
-    private static String stampText(Long progress, Integer threshold) {
+    private String stampText(Long progress, Integer threshold) {
         if (progress == null) {
             return null;
         }
-        if (threshold == null) {
+        if (threshold == null || threshold <= 0) {
             return Long.toString(progress);
         }
-        return progress + " из " + threshold;
+        return texts.progress(progress, threshold);
+    }
+
+    private String progressNote(Long progress, Integer threshold) {
+        if (progress == null || threshold == null || threshold <= 0) {
+            return null;
+        }
+        return texts.rewardProgress(threshold.longValue() - progress);
     }
 
     private record CardFacts(

@@ -9,7 +9,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
-@EnableConfigurationProperties(LoyaltyChannelProperties.class)
+@EnableConfigurationProperties({LoyaltyChannelProperties.class, WebCardUiProperties.class})
 public class WebCardConfiguration {
 
     @Bean
@@ -19,7 +19,7 @@ public class WebCardConfiguration {
 
     @Bean
     MemberCardReader memberCardReader(
-            PlatformTransactionManager transactions, JdbcClient jdbc, ObjectMapper json) {
-        return new JdbcMemberCardReader(transactions, jdbc, json);
+            PlatformTransactionManager transactions, JdbcClient jdbc, ObjectMapper json, WebCardUiProperties copy) {
+        return new JdbcMemberCardReader(transactions, jdbc, json, copy);
     }
 }

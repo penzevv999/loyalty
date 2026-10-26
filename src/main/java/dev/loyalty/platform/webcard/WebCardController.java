@@ -17,12 +17,19 @@ public class WebCardController {
     private final LoyaltyChannelProperties channels;
     private final CustomerCardAccess access;
     private final MemberCardReader reader;
+    private final WebCardUiProperties ui;
+    private final WebCardTexts texts;
 
     public WebCardController(
-            LoyaltyChannelProperties channels, CustomerCardAccess access, MemberCardReader reader) {
+            LoyaltyChannelProperties channels,
+            CustomerCardAccess access,
+            MemberCardReader reader,
+            WebCardUiProperties ui) {
         this.channels = channels;
         this.access = access;
         this.reader = reader;
+        this.ui = ui;
+        this.texts = new WebCardTexts(ui);
     }
 
     @GetMapping("/card")
@@ -35,19 +42,23 @@ public class WebCardController {
             return page("card/closed", HttpStatus.FORBIDDEN);
         }
         try {
-            ModelAndView model = new ModelAndView("card/loyalty-card", "card", reader.read(subject.get()));
-            model.setStatus(HttpStatus.OK);
-            return model;
+            return card(reader.read(subject.get()), HttpStatus.OK);
         } catch (RuntimeException ex) {
             log.warn("Web card read failed");
-            ModelAndView model = new ModelAndView("card/loyalty-card", "card", MemberCardView.error());
-            model.setStatus(HttpStatus.OK);
-            return model;
+            return card(MemberCardView.error(texts.error()), HttpStatus.OK);
         }
     }
 
-    private static ModelAndView page(String view, HttpStatus status) {
+    private ModelAndView card(MemberCardView view, HttpStatus status) {
+        ModelAndView model = new ModelAndView("card/loyalty-card", "card", view);
+        model.addObject("ui", ui);
+        model.setStatus(status);
+        return model;
+    }
+
+    private ModelAndView page(String view, HttpStatus status) {
         ModelAndView model = new ModelAndView(view);
+        model.addObject("ui", ui);
         model.setStatus(status);
         return model;
     }
