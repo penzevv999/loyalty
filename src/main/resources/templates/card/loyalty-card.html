@@ -19,6 +19,7 @@
             --warn: #8a3b32;
         }
         * { box-sizing: border-box; }
+        html, body { margin: 0; max-width: 100%; }
         body {
             margin: 0;
             min-height: 100vh;
@@ -29,7 +30,8 @@
             font: 16px/1.45 "Avenir Next", "Segoe UI", sans-serif;
         }
         .wrap {
-            width: min(100%, 430px);
+            width: 100%;
+            max-width: 430px;
             margin: 0 auto;
             padding: 1rem 1rem 2rem;
         }
@@ -51,7 +53,7 @@
         h1 {
             margin: 0.35rem 0 0;
             font-family: Palatino, "Iowan Old Style", Georgia, serif;
-            font-size: 2rem;
+            font-size: clamp(1.6rem, 8vw, 2rem);
             font-weight: 600;
             line-height: 1.15;
             overflow-wrap: anywhere;
@@ -91,15 +93,17 @@
         }
         .rewards { list-style: none; margin: 0.6rem 0 0; padding: 0; }
         .reward {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) auto;
-            align-items: center;
-            gap: 0.5rem 0.75rem;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 0.35rem 0.75rem;
             margin-top: 0.5rem;
             padding: 0.75rem 0.8rem;
             border-radius: 0.85rem;
             background: #f7f1e8;
         }
+        .reward span { flex: 1 1 10rem; min-width: 0; }
         .reward b { font-weight: 650; }
         .status-AVAILABLE { color: var(--ok); }
         .status-REDEEMED { color: var(--muted); }
