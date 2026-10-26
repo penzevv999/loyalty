@@ -20,12 +20,12 @@ class SchemaStructureIT extends Pr002ApiTest {
     void db01AndDb08FlywayAppliesV1ThenV2WithoutRewritingV1() throws Exception {
         Integer history = jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class);
         Integer success = jdbc.queryForObject("select count(*) from flyway_schema_history where success", Integer.class);
-        assertThat(history).isEqualTo(5);
-        assertThat(success).isEqualTo(5);
+        assertThat(history).isEqualTo(6);
+        assertThat(success).isEqualTo(6);
         assertThat(jdbc.queryForList("select version from flyway_schema_history order by installed_rank", String.class))
-                .containsExactly("1", "2", "3", "4", "5");
+                .containsExactly("1", "2", "3", "4", "5", "6");
         flyway.migrate();
-        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(5);
+        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(6);
 
         String v1 = Files.readString(Path.of("src/main/resources/db/migration/V1__bootstrap.sql"));
         assertThat(v1).contains("CREATE SCHEMA IF NOT EXISTS infrastructure");
@@ -37,7 +37,8 @@ class SchemaStructureIT extends Pr002ApiTest {
                         "V2__identity_organizations_customers.sql",
                         "V3__infrastructure_outbox.sql",
                         "V4__loyalty_engine.sql",
-                        "V5__identity_membership_security.sql");
+                        "V5__identity_membership_security.sql",
+                        "V6__customer_registration_session.sql");
     }
 
     @Test
@@ -50,7 +51,15 @@ class SchemaStructureIT extends Pr002ApiTest {
                 order by 1
                 """, String.class)).containsExactly(
                 "customers.customer",
+                "customers.customer_security_event",
+                "customers.customer_session",
                 "customers.membership",
+                "customers.organization_enrollment",
+                "customers.recovery_attempt",
+                "customers.recovery_code",
+                "customers.registration_consent",
+                "customers.trusted_device_grant",
+                "customers.unverified_contact_claim",
                 "identity.admin_grant",
                 "identity.credential_challenge",
                 "identity.member_context",

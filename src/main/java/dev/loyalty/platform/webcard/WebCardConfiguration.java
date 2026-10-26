@@ -1,9 +1,10 @@
 package dev.loyalty.platform.webcard;
 
+import dev.loyalty.platform.customer.CustomerCookies;
+import dev.loyalty.platform.customer.CustomerSessionService;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -15,16 +16,16 @@ import tools.jackson.databind.ObjectMapper;
 public class WebCardConfiguration {
 
     @Bean
-    @Profile("local")
-    CustomerCardAccess localDemoCardAccess(
-            Environment environment, LoyaltyChannelProperties channels, JdbcTemplate jdbc) {
-        return new LocalDemoCardAccess(environment, channels, jdbc);
-    }
-
-    @Bean
-    @Profile("!local")
-    CustomerCardAccess configuredCustomerCardAccess() {
-        return new ConfiguredCustomerCardAccess();
+    CustomerCardAccess customerCardAccess(
+            Environment environment,
+            LoyaltyChannelProperties channels,
+            JdbcTemplate jdbc,
+            CustomerSessionService sessions,
+            CustomerCookies cookies) {
+        CustomerCardAccess fallback = environment.matchesProfiles("local")
+                ? new LocalDemoCardAccess(environment, channels, jdbc)
+                : new ConfiguredCustomerCardAccess();
+        return new SessionThenDemoCardAccess(sessions, cookies, fallback);
     }
 
     @Bean

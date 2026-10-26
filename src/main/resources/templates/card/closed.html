@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title th:text="${ui.messages.closedTitle}"></title>
     <style>
         :root {
@@ -41,6 +41,7 @@
 <body>
 <main class="card-shell">
     <p th:text="${ui.messages.closed}"></p>
+    <p><a th:if="${customerUi != null}" href="/recover" th:text="${customerUi.recoverLink}"></a></p>
 </main>
 </body>
 </html>

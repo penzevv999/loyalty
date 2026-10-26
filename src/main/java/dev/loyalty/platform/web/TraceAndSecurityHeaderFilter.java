@@ -25,6 +25,10 @@ public class TraceAndSecurityHeaderFilter extends OncePerRequestFilter {
         response.setHeader("Referrer-Policy", "no-referrer");
         response.setHeader("Content-Security-Policy", contentSecurityPolicy(request));
         response.setHeader("X-Permitted-Cross-Domain-Policies", "none");
+        if (personal(request.getRequestURI())) {
+            response.setHeader("Cache-Control", "no-store");
+            response.setHeader("Pragma", "no-cache");
+        }
         if (request.getRequestURI().startsWith("/v1/")) {
             response.setHeader("Cache-Control", "no-store");
             response.setHeader("Pragma", "no-cache");
@@ -33,9 +37,18 @@ public class TraceAndSecurityHeaderFilter extends OncePerRequestFilter {
     }
 
     private static String contentSecurityPolicy(HttpServletRequest request) {
-        if ("/card".equals(request.getRequestURI())) {
-            return "default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; script-src 'none'; base-uri 'none'; form-action 'none'";
+        if (customerPage(request.getRequestURI())) {
+            return "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; script-src 'self'; "
+                    + "manifest-src 'self'; base-uri 'none'; form-action 'self'";
         }
         return "default-src 'none'";
+    }
+
+    private static boolean customerPage(String uri) {
+        return "/card".equals(uri) || "/recover".equals(uri) || uri.startsWith("/join/") || uri.startsWith("/session/");
+    }
+
+    private static boolean personal(String uri) {
+        return customerPage(uri);
     }
 }

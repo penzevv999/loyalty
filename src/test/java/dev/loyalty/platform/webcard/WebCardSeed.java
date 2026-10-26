@@ -5,7 +5,7 @@ import java.util.concurrent.ThreadLocalRandom;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 
-final class WebCardSeed {
+public final class WebCardSeed {
 
     static final String PASSWORD_HASH = "$2a$12$aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     static final String POINTS_RULES = "{\"rulesSchemaVersion\":1,\"cashbackPercent\":5,\"maxRedemptionPercent\":50,\"pointsLifetimeDays\":30}";
@@ -164,6 +164,14 @@ final class WebCardSeed {
                     loyalty.operation,
                     loyalty.account,
                     loyalty.program_version,
+                    customers.recovery_attempt,
+                    customers.customer_security_event,
+                    customers.recovery_code,
+                    customers.trusted_device_grant,
+                    customers.customer_session,
+                    customers.registration_consent,
+                    customers.unverified_contact_claim,
+                    customers.organization_enrollment,
                     identity.member_context,
                     identity.credential_challenge,
                     identity.membership_credential,
@@ -187,7 +195,7 @@ final class WebCardSeed {
         return jdbc.queryForObject("select count(*) from " + table, Integer.class);
     }
 
-    record Shop(
+    public record Shop(
             UUID organizationId,
             UUID staffId,
             UUID customerId,
@@ -196,6 +204,6 @@ final class WebCardSeed {
             String contactEmail) {
     }
 
-    record Effects(int operation, int ledger, int lot, int cycle, int reward, int outbox, int account) {
+    public record Effects(int operation, int ledger, int lot, int cycle, int reward, int outbox, int account) {
     }
 }

@@ -8,6 +8,9 @@ loyalty:
       enabled: false
     external-wallet:
       enabled: false
+  customer:
+    phone-key: "ERERERERERERERERERERERERERERERERERERERERERE="
+    cookie-secure: true
 
 spring:
   datasource:

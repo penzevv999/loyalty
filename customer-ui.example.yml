@@ -1,0 +1,12 @@
+# Optional customer-page copy. Restart picks it up; no JAR rebuild is required:
+#   java -jar loyalty-platform-0.1.0-SNAPSHOT.jar \
+#     --spring.profiles.active=local \
+#     --spring.config.additional-location=optional:file:./customer-ui.example.yml
+loyalty:
+  customer:
+    ui:
+      pwa-name: "Карта лояльности"
+      pwa-short-name: "Карта"
+      join-title: "Регистрация"
+      logout: "Выйти"
+      recover-link: "Восстановить доступ"

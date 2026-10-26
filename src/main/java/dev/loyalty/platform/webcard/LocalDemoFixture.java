@@ -49,6 +49,7 @@ final class LocalDemoFixture {
         Integer existing = jdbc.queryForObject(
                 "select count(*) from organizations.organization where id = ?", Integer.class, ORGANIZATION_ID);
         if (existing != null && existing > 0) {
+            ensureEnrollment(jdbc);
             return;
         }
         byte[] hmac = new byte[32];
@@ -114,5 +115,11 @@ final class LocalDemoFixture {
                     (organization_id, account_id, membership_id, stamp_cycle_id, issued_operation_id, status)
                 values (?, ?, ?, ?, ?, 'AVAILABLE')
                 """, ORGANIZATION_ID, STAMP_ACCOUNT, MEMBERSHIP_ID, earnedCycle, earnedOperation);
+        ensureEnrollment(jdbc);
+    }
+
+    private static void ensureEnrollment(JdbcTemplate jdbc) {
+        dev.loyalty.platform.customer.EnrollmentCodes.ensure(
+                jdbc, ORGANIZATION_ID, "c0ffee11111111111111111111111111");
     }
 }

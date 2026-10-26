@@ -2,8 +2,13 @@
 <html lang="ru">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#272622">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/icons/icon-192.png">
     <title th:text="${ui.pageTitle}"></title>
+    <script src="/assets/pwa-register.js"></script>
     <style>
         :root {
             color-scheme: light;
@@ -28,6 +33,7 @@
             background: var(--page-bg);
             color: var(--text-primary);
             font: 16px/1.45 "Avenir Next", "Segoe UI", sans-serif;
+            padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
         }
         .card-shell {
             box-sizing: border-box;
@@ -124,6 +130,14 @@
         .qr { margin-top: 4px; padding-top: 0.95rem; border-top: 1px solid var(--divider); }
         .qr p { margin: 0.35rem 0 0; }
         footer { margin: 14px 0 0; font-size: 0.92rem; color: var(--text-primary); }
+        .logout { margin: 12px 0 0; }
+        .logout button {
+            padding: 0;
+            border: 0;
+            background: none;
+            color: var(--text-secondary);
+            font: inherit;
+        }
         @media (max-width: 430px) {
             .card-shell { margin-top: 12px; margin-bottom: 12px; }
         }
@@ -192,6 +206,10 @@
     </section>
 
     <footer th:if="${card.phase == 'ready' or card.phase == 'frozen'}" th:text="${ui.footer}"></footer>
+    <form class="logout" th:if="${csrf != null}" action="/session/logout" method="post">
+        <input type="hidden" name="_csrf" th:value="${csrf.token}">
+        <button type="submit" th:text="${customerUi.logout}"></button>
+    </form>
 </main>
 </body>
 </html>

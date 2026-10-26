@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#272622">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <title th:text="${customerUi.continueTitle}"></title>
+    <style th:replace="~{customer/shell-style :: css}"></style>
+</head>
+<body>
+<main class="card-shell">
+    <h1 th:text="${customerUi.continueTitle}"></h1>
+    <p th:text="${customerUi.continueLead}"></p>
+    <form action="/session/refresh" method="post">
+        <input type="hidden" name="_csrf" th:value="${csrf.token}">
+        <button type="submit" th:text="${customerUi.continueSubmit}"></button>
+    </form>
+</main>
+</body>
+</html>

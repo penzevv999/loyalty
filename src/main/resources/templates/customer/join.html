@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#272622">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/icons/icon-192.png">
+    <title th:text="${ui.joinTitle}"></title>
+    <script src="/assets/pwa-register.js"></script>
+    <style th:replace="~{customer/shell-style :: css}"></style>
+</head>
+<body>
+<main class="card-shell">
+    <h1 th:text="${cafe}"></h1>
+    <p th:text="${ui.joinLead}"></p>
+    <p class="notice" th:if="${notice != null}" th:text="${notice}"></p>
+    <form th:action="@{/join/{code}(code=${code})}" method="post">
+        <input type="hidden" name="_csrf" th:value="${csrf.token}">
+        <label th:text="${ui.phoneLabel}"></label>
+        <input type="tel" name="phone" autocomplete="tel" th:attr="placeholder=${ui.phoneHint}">
+        <label class="check">
+            <input type="checkbox" name="accepted" value="true">
+            <span th:text="${ui.consentLabel}"></span>
+        </label>
+        <button type="submit" th:text="${ui.submit}"></button>
+    </form>
+</main>
+</body>
+</html>

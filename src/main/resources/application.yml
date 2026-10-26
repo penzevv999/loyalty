@@ -42,6 +42,45 @@ loyalty:
       enabled: false
     external-wallet:
       enabled: false
+  customer:
+    registration:
+      enabled: false
+      sms-otp:
+        enabled: false
+    session-ttl: PT24H
+    device-idle-ttl: P90D
+    device-absolute-ttl: P180D
+    refresh-grace: PT5S
+    recovery-window: PT15M
+    recovery-max-failures: 5
+    cookie-secure: true
+    phone-key: ""
+    ui:
+      pwa-name: "Карта лояльности"
+      pwa-short-name: "Карта"
+      join-title: "Регистрация"
+      join-lead: "Укажите мобильный телефон. Код из SMS не нужен."
+      phone-label: "Телефон"
+      phone-hint: "В международном формате, например +79990000000"
+      consent-label: "Соглашаюсь на обработку номера для карты этой кофейни"
+      submit: "Получить карту"
+      invalid-phone: "Проверьте номер. Нужен формат + и код страны."
+      consent-required: "Нужно согласие, чтобы открыть карту."
+      unavailable-title: "Регистрация недоступна"
+      unavailable: "Эта ссылка сейчас не открывает регистрацию."
+      recovery-title: "Восстановление"
+      recovery-lead: "Введите резервный код. Номер телефона доступ не восстанавливает."
+      recovery-label: "Резервный код"
+      recovery-submit: "Открыть карту"
+      recovery-failed: "Код не подошёл."
+      recovery-issued-title: "Сохраните резервный код"
+      recovery-save: "Запишите код отдельно от телефона. Он показывается один раз."
+      continue-title: "Продолжить"
+      continue-lead: "Сессия обновится на этом устройстве."
+      continue-submit: "Открыть карту"
+      logout: "Выйти"
+      recover-link: "Восстановить доступ"
+      error: "Не удалось завершить действие. Попробуйте ещё раз."
   web-card:
     ui:
       page-title: "Карта лояльности"

@@ -69,16 +69,21 @@ public final class ProductionProfileGuard implements EnvironmentPostProcessor, O
         if (environment.getProperty("app.security.dev-credentials-enabled", Boolean.class, false)) {
             throw new IllegalStateException("Dev credentials are forbidden when profile prod is active");
         }
-        if (environment.getProperty("loyalty.channels.web.enabled", Boolean.class, false)) {
-            throw new IllegalStateException(
-                    "Web loyalty card requires customer authentication and stays closed in production");
-        }
         if (environment.getProperty("loyalty.channels.external-wallet.enabled", Boolean.class, false)) {
             throw new IllegalStateException("External wallet channel stays closed");
         }
         if (StringUtils.hasText(environment.getProperty("loyalty.channels.web.subject.organization-id"))
                 || StringUtils.hasText(environment.getProperty("loyalty.channels.web.subject.membership-id"))) {
             throw new IllegalStateException("Web card demo subject is forbidden in production");
+        }
+        if (environment.getProperty("loyalty.customer.registration.sms-otp.enabled", Boolean.class, false)) {
+            throw new IllegalStateException("SMS OTP has no verifier and stays closed");
+        }
+        String phoneKey = environment.getProperty("loyalty.customer.phone-key");
+        if ("ERERERERERERERERERERERERERERERERERERERERERE=".equals(phoneKey)
+                || (environment.getProperty("loyalty.customer.registration.enabled", Boolean.class, false)
+                && !productionPhoneKey(phoneKey))) {
+            throw new IllegalStateException("Customer phone key must be a production secret");
         }
         rejectHikariConfigurationFile(environment);
         rejectRawCredentialSources(environment);
@@ -103,6 +108,18 @@ public final class ProductionProfileGuard implements EnvironmentPostProcessor, O
         if (LOCAL_PASSWORDS.contains(dataSource.getPassword())) {
             throw new IllegalStateException(
                     "Production datasource password must be supplied and must not be a local default");
+        }
+    }
+
+    private static boolean productionPhoneKey(String phoneKey) {
+        if (!StringUtils.hasText(phoneKey) || "ERERERERERERERERERERERERERERERERERERERERERE=".equals(phoneKey)) {
+            return false;
+        }
+        try {
+            byte[] decoded = java.util.Base64.getDecoder().decode(phoneKey.trim());
+            return decoded.length == 32;
+        } catch (IllegalArgumentException ex) {
+            return false;
         }
     }
 

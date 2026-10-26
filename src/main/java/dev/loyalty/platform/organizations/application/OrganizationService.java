@@ -7,6 +7,7 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 
+import dev.loyalty.platform.customer.EnrollmentCodes;
 import dev.loyalty.platform.identity.application.AdminAuthorization;
 import dev.loyalty.platform.identity.application.StaffPrincipal;
 import dev.loyalty.platform.identity.application.StaffPrincipalResolver;
@@ -125,6 +126,7 @@ public class OrganizationService implements RoleReader, LocationStatusReader {
                     .param("id", organizationId)
                     .update();
             audit.append(organizationId, live.staffUserId(), "ORGANIZATION_APPROVED", "ORGANIZATION", organizationId, UUID.randomUUID());
+            EnrollmentCodes.issue(jdbc, organizationId);
         } else if ("REJECT".equals(decision)) {
             jdbc.sql("""
                     update organizations.organization

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#272622">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/icons/icon-192.png">
+    <title th:text="${ui.recoveryTitle}"></title>
+    <script src="/assets/pwa-register.js"></script>
+    <style th:replace="~{customer/shell-style :: css}"></style>
+</head>
+<body>
+<main class="card-shell">
+    <h1 th:text="${ui.recoveryTitle}"></h1>
+    <p th:text="${ui.recoveryLead}"></p>
+    <p class="notice" th:if="${notice != null}" th:text="${notice}"></p>
+    <form action="/recover" method="post">
+        <input type="hidden" name="_csrf" th:value="${csrf.token}">
+        <label th:text="${ui.recoveryLabel}"></label>
+        <input type="text" name="code" autocomplete="off">
+        <button type="submit" th:text="${ui.recoverySubmit}"></button>
+    </form>
+</main>
+</body>
+</html>
