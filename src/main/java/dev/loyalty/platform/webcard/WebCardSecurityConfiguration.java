@@ -13,6 +13,10 @@ import org.springframework.security.web.SecurityFilterChain;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class WebCardSecurityConfiguration {
 
+    /**
+     * Lets the controller answer /card. This chain does not create a customer session
+     * and does not accept a configured membership as authentication.
+     */
     @Bean
     @Order(-1)
     SecurityFilterChain webCardSecurity(HttpSecurity http) throws Exception {

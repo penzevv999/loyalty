@@ -2,13 +2,17 @@ package dev.loyalty.platform.webcard;
 
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+
+import dev.loyalty.platform.loyalty.api.LoyaltyFailure;
+import dev.loyalty.platform.loyalty.rules.PointsRules;
+import dev.loyalty.platform.loyalty.rules.ProgramRules;
+import dev.loyalty.platform.loyalty.rules.ProgramRulesParser;
+import dev.loyalty.platform.loyalty.rules.StampRules;
 
 /**
  * Reads stored loyalty projections for one server-chosen membership.
@@ -16,10 +20,6 @@ import tools.jackson.databind.ObjectMapper;
  * This reader does not sum the ledger and does not call financial commands.
  */
 public final class JdbcMemberCardReader implements MemberCardReader {
-
-    private static final Set<String> POINTS_KEYS = Set.of(
-            "rulesSchemaVersion", "cashbackPercent", "maxRedemptionPercent", "pointsLifetimeDays");
-    private static final Set<String> STAMP_KEYS = Set.of("rulesSchemaVersion", "threshold");
 
     private final TransactionTemplate transactions;
     private final JdbcClient jdbc;
@@ -249,45 +249,17 @@ public final class JdbcMemberCardReader implements MemberCardReader {
             return new ParsedProgram(null, null, false);
         }
         try {
-            JsonNode node = json.readTree(program.rulesJson());
-            if (node == null || !node.isObject() || !exactKeys(node, "STAMPS".equals(program.type()) ? STAMP_KEYS : POINTS_KEYS)) {
-                return new ParsedProgram(program.type(), null, true);
+            ProgramRules parsed = new ProgramRulesParser(json).parse(program.type(), program.rulesJson());
+            if (parsed instanceof StampRules stamps) {
+                return new ParsedProgram("STAMPS", stamps.threshold(), false);
             }
-            if (!node.path("rulesSchemaVersion").isIntegralNumber() || node.path("rulesSchemaVersion").intValue() != 1) {
-                return new ParsedProgram(program.type(), null, true);
-            }
-            if ("STAMPS".equals(program.type())) {
-                JsonNode threshold = node.path("threshold");
-                if (!threshold.isIntegralNumber() || threshold.intValue() <= 0) {
-                    return new ParsedProgram(program.type(), null, true);
-                }
-                return new ParsedProgram("STAMPS", threshold.intValue(), false);
-            }
-            if ("POINTS".equals(program.type())
-                    && integral(node, "cashbackPercent")
-                    && integral(node, "maxRedemptionPercent")
-                    && integral(node, "pointsLifetimeDays")) {
+            if (parsed instanceof PointsRules) {
                 return new ParsedProgram("POINTS", null, false);
             }
             return new ParsedProgram(program.type(), null, true);
-        } catch (RuntimeException ex) {
+        } catch (LoyaltyFailure ex) {
             return new ParsedProgram(program.type(), null, true);
         }
-    }
-
-    private static boolean exactKeys(JsonNode node, Set<String> allowed) {
-        int seen = 0;
-        for (var field : node.properties()) {
-            seen++;
-            if (!allowed.contains(field.getKey())) {
-                return false;
-            }
-        }
-        return seen == allowed.size();
-    }
-
-    private static boolean integral(JsonNode node, String field) {
-        return node.path(field).isIntegralNumber();
     }
 
     private static Long balance(CardFacts facts, String assetType) {

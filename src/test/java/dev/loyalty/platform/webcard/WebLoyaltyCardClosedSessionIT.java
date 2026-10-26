@@ -27,6 +27,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Testcontainers
 class WebLoyaltyCardClosedSessionIT {
 
+    static final UUID ORG = UUID.fromString("cccccccc-cccc-4ccc-8ccc-ccccccccccc1");
+    static final UUID MEMBERSHIP = UUID.fromString("cccccccc-cccc-4ccc-8ccc-ccccccccccc2");
+
     @Container
     @ServiceConnection
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17");
@@ -34,6 +37,8 @@ class WebLoyaltyCardClosedSessionIT {
     @DynamicPropertySource
     static void copy(DynamicPropertyRegistry registry) {
         registry.add("loyalty.web-card.ui.messages.closed", () -> "закрыта <img src=x onerror=alert(1)>");
+        registry.add("loyalty.channels.web.subject.organization-id", ORG::toString);
+        registry.add("loyalty.channels.web.subject.membership-id", MEMBERSHIP::toString);
     }
 
     @Autowired
@@ -50,7 +55,7 @@ class WebLoyaltyCardClosedSessionIT {
     @Test
     void enabledChannelWithoutCustomerSessionDoesNotRevealStoredBalances() throws Exception {
         WebCardSeed seed = new WebCardSeed(jdbc);
-        WebCardSeed.Shop shop = seed.shop(UUID.randomUUID(), UUID.randomUUID(), "Закрытая витрина");
+        WebCardSeed.Shop shop = seed.shop(ORG, MEMBERSHIP, "Закрытая витрина");
         seed.program(shop, "POINTS", WebCardSeed.POINTS_RULES);
         seed.account(shop, "POINTS", 54_321L);
         String version = jdbc.queryForObject("select version()", String.class);
@@ -61,6 +66,7 @@ class WebLoyaltyCardClosedSessionIT {
                         .param("membershipId", shop.membershipId().toString()))
                 .andExpect(status().isForbidden())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("закрыта")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("data-phase=\"ready\""))))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("&lt;img src=x onerror=alert(1)&gt;")))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("<img"))))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("Закрытая витрина"))))

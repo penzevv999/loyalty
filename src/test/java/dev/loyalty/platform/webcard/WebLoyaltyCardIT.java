@@ -1,8 +1,10 @@
 package dev.loyalty.platform.webcard;
 
+import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -10,6 +12,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -18,6 +21,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -45,11 +49,19 @@ class WebLoyaltyCardIT {
         registry.add("loyalty.channels.web.subject.membership-id", MEMBERSHIP::toString);
     }
 
+    @MockitoBean
+    CustomerCardAccess access;
+
     @Autowired
     MockMvc mvc;
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @BeforeEach
+    void subject() {
+        when(access.current()).thenReturn(Optional.of(new CustomerCardSubject(ORG, MEMBERSHIP)));
+    }
 
     @AfterEach
     void clear() {
@@ -272,6 +284,54 @@ class WebLoyaltyCardIT {
                 .andExpect(content().string(not(containsString("Карта обновляется после покупки"))))
                 .andExpect(content().string(not(containsString("data-points"))))
                 .andExpect(content().string(not(containsString("PSQLException"))))
+                .andExpect(content().string(not(containsString("INVALID_RULES"))))
                 .andExpect(content().string(not(containsString(shop.contactEmail()))));
+    }
+
+    @Test
+    void outOfRangeRulesMatchTheAcceptedParserAndHideBalances() throws Exception {
+        String[] rules = {
+                "{\"rulesSchemaVersion\":1,\"threshold\":100001}",
+                "{\"rulesSchemaVersion\":1,\"cashbackPercent\":-1,\"maxRedemptionPercent\":50,\"pointsLifetimeDays\":30}",
+                "{\"rulesSchemaVersion\":1,\"cashbackPercent\":0,\"maxRedemptionPercent\":50,\"pointsLifetimeDays\":30}",
+                "{\"rulesSchemaVersion\":1,\"cashbackPercent\":31,\"maxRedemptionPercent\":50,\"pointsLifetimeDays\":30}",
+                "{\"rulesSchemaVersion\":1,\"cashbackPercent\":5,\"maxRedemptionPercent\":101,\"pointsLifetimeDays\":30}",
+                "{\"rulesSchemaVersion\":1,\"cashbackPercent\":5,\"maxRedemptionPercent\":50,\"pointsLifetimeDays\":0}",
+                "{\"rulesSchemaVersion\":1,\"cashbackPercent\":5,\"maxRedemptionPercent\":50,\"pointsLifetimeDays\":36501}"
+        };
+        String[] types = {"STAMPS", "POINTS", "POINTS", "POINTS", "POINTS", "POINTS", "POINTS"};
+        WebCardSeed seed = new WebCardSeed(jdbc);
+        for (int i = 0; i < rules.length; i++) {
+            seed.clear();
+            WebCardSeed.Shop shop = seed.shop(ORG, MEMBERSHIP, "Северная чашка");
+            seed.program(shop, types[i], rules[i]);
+            seed.account(shop, types[i], 42L);
+            WebCardSeed.Effects before = seed.effects();
+            mvc.perform(get("/card"))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("data-phase=\"error\"")))
+                    .andExpect(content().string(not(containsString("data-points"))))
+                    .andExpect(content().string(not(containsString("data-progress"))))
+                    .andExpect(content().string(not(containsString("data-reward-status"))))
+                    .andExpect(content().string(not(containsString("42"))))
+                    .andExpect(content().string(not(containsString("100001"))))
+                    .andExpect(content().string(not(containsString("cashbackPercent"))))
+                    .andExpect(content().string(not(containsString("INVALID_RULES"))));
+            assertThat(seed.effects()).isEqualTo(before);
+        }
+    }
+
+    @Test
+    void stampThresholdAtTheParserMaximumStaysReady() throws Exception {
+        WebCardSeed seed = new WebCardSeed(jdbc);
+        WebCardSeed.Shop shop = seed.shop(ORG, MEMBERSHIP, "Северная чашка");
+        seed.program(shop, "STAMPS", "{\"rulesSchemaVersion\":1,\"threshold\":100000}");
+        seed.account(shop, "STAMPS", 3L);
+
+        mvc.perform(get("/card"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("data-phase=\"ready\"")))
+                .andExpect(content().string(containsString("data-threshold=\"100000\"")))
+                .andExpect(content().string(containsString("data-progress=\"3\"")));
     }
 }
