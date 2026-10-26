@@ -1,9 +1,22 @@
+server:
+  address: 127.0.0.1
+
 app:
   security:
     dev-credentials-enabled: true
+
+loyalty:
+  channels:
+    web:
+      enabled: true
+      subject:
+        organization-id: 11111111-1111-4111-8111-111111111111
+        membership-id: 22222222-2222-4222-8222-222222222222
+    external-wallet:
+      enabled: false
 
 spring:
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://127.0.0.1:5432/loyalty}
     username: ${SPRING_DATASOURCE_USERNAME:loyalty}
-    password: ${SPRING_DATASOURCE_PASSWORD}
+    password: ${SPRING_DATASOURCE_PASSWORD:change-me-local-only}

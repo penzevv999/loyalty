@@ -2,6 +2,13 @@ app:
   security:
     dev-credentials-enabled: true
 
+loyalty:
+  channels:
+    web:
+      enabled: false
+    external-wallet:
+      enabled: false
+
 spring:
   datasource:
     hikari:

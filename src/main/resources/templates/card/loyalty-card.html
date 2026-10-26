@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title th:text="${ui.pageTitle}"></title>
+    <style>
+        :root {
+            color-scheme: light;
+            --page-bg: #F0EDE6;
+            --shell-bg: #FBF9F5;
+            --shell-border: #E4DED3;
+            --espresso: #272622;
+            --text-primary: #292622;
+            --text-secondary: #817C72;
+            --accent-caramel: #D9A478;
+            --surface: #F0EDE6;
+            --divider: #E8E3DA;
+            --shell-max-width: 380px;
+            --shell-radius: 28px;
+            --hero-radius: 24px;
+            --section-radius: 20px;
+        }
+        * { box-sizing: border-box; }
+        html, body { margin: 0; max-width: 100%; }
+        body {
+            min-height: 100vh;
+            background: var(--page-bg);
+            color: var(--text-primary);
+            font: 16px/1.45 "Avenir Next", "Segoe UI", sans-serif;
+        }
+        .card-shell {
+            box-sizing: border-box;
+            width: calc(100% - 24px);
+            max-width: var(--shell-max-width);
+            margin: 24px auto;
+            padding: 16px;
+            background: var(--shell-bg);
+            border: 1px solid var(--shell-border);
+            border-radius: var(--shell-radius);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.04);
+        }
+        .card-shell > * { min-width: 0; max-width: 100%; }
+        .hero {
+            background: var(--espresso);
+            color: var(--shell-bg);
+            border-radius: var(--hero-radius);
+            padding: 20px;
+        }
+        .eyebrow {
+            margin: 0;
+            color: var(--accent-caramel);
+            font-size: 0.75rem;
+            font-weight: 700;
+            letter-spacing: 0.12em;
+        }
+        h1 {
+            margin: 0.7rem 0 0;
+            font-family: Palatino, "Iowan Old Style", Georgia, serif;
+            font-size: clamp(1.7rem, 7vw, 2.15rem);
+            font-weight: 500;
+            line-height: 1.12;
+            letter-spacing: -0.03em;
+            overflow-wrap: anywhere;
+        }
+        .program, .notice, .remain, .reward, .qr p, footer, h2, .empty {
+            overflow-wrap: anywhere;
+        }
+        .program { margin: 0.55rem 0 0; font-size: 1.02rem; }
+        .notice { margin: 1rem 0 0; font-size: 1.02rem; }
+        .progress { margin-top: 1.6rem; }
+        h2 { margin: 0; font-size: 1.125rem; font-weight: 600; }
+        .hero h2 { font-weight: 500; }
+        .figure {
+            margin: 0.4rem 0 0;
+            font-family: Palatino, Georgia, serif;
+            font-size: clamp(3rem, 13vw, 4rem);
+            font-weight: 500;
+            line-height: 0.95;
+            letter-spacing: -0.04em;
+            font-variant-numeric: tabular-nums;
+            overflow-wrap: anywhere;
+        }
+        .segments { display: flex; gap: 0.3rem; margin-top: 1rem; }
+        .seg {
+            flex: 1 1 0;
+            min-width: 0;
+            height: 0.28rem;
+            border-radius: 999px;
+            background: var(--text-secondary);
+        }
+        .seg.on { background: var(--accent-caramel); }
+        .track {
+            height: 0.28rem;
+            margin-top: 1rem;
+            border-radius: 999px;
+            background: var(--text-secondary);
+            overflow: hidden;
+        }
+        .track .fill { display: block; height: 100%; background: var(--accent-caramel); }
+        .remain { margin: 0.85rem 0 0; font-size: 1.02rem; }
+        .points {
+            margin-top: 12px;
+            padding: 18px 16px;
+            background: var(--surface);
+            border-radius: var(--section-radius);
+        }
+        .points .figure { font-size: clamp(2.5rem, 12vw, 3.25rem); color: var(--text-primary); }
+        .rewards { margin-top: 18px; }
+        .rewards h2 { margin-bottom: 0.15rem; }
+        .rewards ul { list-style: none; margin: 0; padding: 0; }
+        .reward {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 0.25rem 0.75rem;
+            padding: 0.85rem 0;
+            border-top: 1px solid var(--divider);
+        }
+        .reward span { flex: 1 1 8rem; min-width: 0; }
+        .reward b { font-weight: 650; }
+        .empty { margin: 0.75rem 0 0; }
+        .qr { margin-top: 4px; padding-top: 0.95rem; border-top: 1px solid var(--divider); }
+        .qr p { margin: 0.35rem 0 0; }
+        footer { margin: 14px 0 0; font-size: 0.92rem; color: var(--text-primary); }
+        @media (max-width: 430px) {
+            .card-shell { margin-top: 12px; margin-bottom: 12px; }
+        }
+    </style>
+</head>
+<body th:attr="data-phase=${card.phase}">
+<main class="card-shell">
+    <article class="hero">
+        <p class="eyebrow" th:text="${ui.labels.eyebrow}"></p>
+        <h1 th:if="${card.organizationName != null}" th:text="${card.organizationName}"></h1>
+        <p class="program" th:if="${card.programLine != null}" th:text="${card.programLine}"></p>
+        <p class="notice" th:if="${card.notice != null}" th:text="${card.notice}"></p>
+
+        <section class="progress" th:if="${card.stampProgress != null}">
+            <h2 th:text="${ui.labels.purchaseCount}"></h2>
+            <p class="figure"
+               th:attr="data-progress=${card.stampProgress},data-threshold=${card.stampThreshold}"
+               th:text="${card.stampText}"></p>
+            <div class="segments"
+                 th:if="${card.stampThreshold != null and card.stampThreshold > 0 and card.stampThreshold <= 24}"
+                 role="progressbar"
+                 th:attr="aria-valuenow=${card.stampProgress},aria-valuemax=${card.stampThreshold},aria-valuemin=0,aria-label=${ui.accessibility.stampProgress}">
+                <span class="seg"
+                      th:each="step : ${#numbers.sequence(1, card.stampThreshold)}"
+                      th:classappend="${step <= card.stampProgress} ? 'on'"></span>
+            </div>
+            <div class="track"
+                 th:if="${card.stampThreshold != null and card.stampThreshold > 24}"
+                 role="progressbar"
+                 th:attr="aria-valuenow=${card.stampProgress},aria-valuemax=${card.stampThreshold},aria-valuemin=0,aria-label=${ui.accessibility.stampProgress}">
+                <span class="fill" th:style="|width: ${card.stampBarPercent}%|"></span>
+            </div>
+            <p class="remain" th:if="${card.progressNote != null}" th:text="${card.progressNote}"></p>
+        </section>
+    </article>
+
+    <section class="points" th:if="${card.pointsAmount != null}">
+        <h2 th:text="${ui.labels.points}"></h2>
+        <p class="figure" th:attr="data-points=${card.pointsAmount}" th:text="${card.pointsText}"></p>
+    </section>
+
+    <section class="points" th:if="${card.historicalPoints != null}">
+        <h2 th:text="${ui.labels.points}"></h2>
+        <p class="figure" th:attr="data-historical-points=${card.historicalPoints}" th:text="${card.historicalPointsText}"></p>
+    </section>
+
+    <section class="points" th:if="${card.historicalStamps != null}">
+        <h2 th:text="${ui.labels.historicalStamps}"></h2>
+        <p class="figure" th:text="${card.historicalStampsText}"></p>
+    </section>
+
+    <section class="rewards" th:if="${card.showRewards}">
+        <h2 th:text="${ui.labels.rewards}"></h2>
+        <p class="empty" th:if="${card.rewards.isEmpty()}" th:text="${ui.messages.emptyRewards}"></p>
+        <ul th:if="${!card.rewards.isEmpty()}">
+            <li class="reward" th:each="reward : ${card.rewards}" th:attr="data-reward-status=${reward.status}">
+                <span th:text="${reward.label}"></span>
+                <b th:text="${reward.statusText}"></b>
+            </li>
+        </ul>
+    </section>
+
+    <section class="qr" th:if="${card.showQr}">
+        <h2 th:text="${ui.labels.qrHeading}"></h2>
+        <p th:text="${ui.messages.qrPending}"></p>
+    </section>
+
+    <footer th:if="${card.phase == 'ready' or card.phase == 'frozen'}" th:text="${ui.footer}"></footer>
+</main>
+</body>
+</html>

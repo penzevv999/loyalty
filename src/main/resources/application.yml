@@ -36,6 +36,50 @@ app:
       retry-base: PT5S
       retry-cap: PT15M
 
+loyalty:
+  channels:
+    web:
+      enabled: false
+    external-wallet:
+      enabled: false
+  web-card:
+    ui:
+      page-title: "Карта лояльности"
+      footer: "Карта обновляется после покупки"
+      labels:
+        eyebrow: "КАРТА ЛОЯЛЬНОСТИ"
+        points: "Баллы"
+        purchase-count: "Кол-во покупок"
+        rewards: "Мои награды"
+        historical-stamps: "Сохранённые штампы"
+        program-points: "Программа: баллы"
+        program-stamps: "Программа: штампы"
+        qr-heading: "QR для кассы"
+      messages:
+        progress: "{progress} / {threshold}"
+        reward-progress: "Ещё {remaining} до следующей награды"
+        empty-rewards: "Наград пока нет"
+        qr-pending: "QR-код появится здесь после подключения"
+        balance-not-open: "Баланс ещё не открыт."
+        program-not-configured: "Программа лояльности ещё не настроена."
+        mechanic-not-configured: "Активная механика не настроена. Показаны только сохранённые значения."
+        frozen: "Участие приостановлено. Баланс виден, списание на кассе недоступно."
+        not-found: "Карта не найдена."
+        inactive: "Эта карта сейчас недоступна."
+        error: "Не удалось показать карту. Обновите страницу чуть позже."
+        off-title: "Карта недоступна"
+        off: "Страница карты выключена."
+        closed-title: "Карта закрыта"
+        closed: "Клиентская карта закрыта, пока нет входа для гостя."
+        reward-label: "Награда за {threshold} штампов"
+      reward-status:
+        available: "Доступна"
+        redeemed: "Получена"
+        revoked: "Аннулирована"
+        unknown: "Неизвестный статус"
+      accessibility:
+        stamp-progress: "Прогресс покупок"
+
 management:
   endpoints:
     web:

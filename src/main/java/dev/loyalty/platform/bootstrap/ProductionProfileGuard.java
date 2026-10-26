@@ -69,6 +69,17 @@ public final class ProductionProfileGuard implements EnvironmentPostProcessor, O
         if (environment.getProperty("app.security.dev-credentials-enabled", Boolean.class, false)) {
             throw new IllegalStateException("Dev credentials are forbidden when profile prod is active");
         }
+        if (environment.getProperty("loyalty.channels.web.enabled", Boolean.class, false)) {
+            throw new IllegalStateException(
+                    "Web loyalty card requires customer authentication and stays closed in production");
+        }
+        if (environment.getProperty("loyalty.channels.external-wallet.enabled", Boolean.class, false)) {
+            throw new IllegalStateException("External wallet channel stays closed");
+        }
+        if (StringUtils.hasText(environment.getProperty("loyalty.channels.web.subject.organization-id"))
+                || StringUtils.hasText(environment.getProperty("loyalty.channels.web.subject.membership-id"))) {
+            throw new IllegalStateException("Web card demo subject is forbidden in production");
+        }
         rejectHikariConfigurationFile(environment);
         rejectRawCredentialSources(environment);
         Iterable<ConfigurationPropertySource> sources = ConfigurationPropertySources.get(environment);
