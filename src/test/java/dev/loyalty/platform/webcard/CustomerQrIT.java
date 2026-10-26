@@ -27,9 +27,12 @@ import javax.imageio.ImageIO;
 import javax.sql.DataSource;
 
 import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
+import com.google.zxing.LuminanceSource;
 import com.google.zxing.MultiFormatReader;
-import com.google.zxing.Result;
+import com.google.zxing.NotFoundException;
 import com.google.zxing.client.j2se.BufferedImageLuminanceSource;
+import com.google.zxing.common.GlobalHistogramBinarizer;
 import com.google.zxing.common.HybridBinarizer;
 
 import dev.loyalty.platform.customer.CustomerCookies;
@@ -691,9 +694,14 @@ class CustomerQrIT {
 
     private static String decode(byte[] png) throws Exception {
         BufferedImage image = ImageIO.read(new ByteArrayInputStream(png));
-        Result result = new MultiFormatReader().decode(new BinaryBitmap(
-                new HybridBinarizer(new BufferedImageLuminanceSource(image))));
-        return result.getText();
+        LuminanceSource source = new BufferedImageLuminanceSource(image);
+        java.util.Map<DecodeHintType, ?> hints = java.util.Map.of(DecodeHintType.TRY_HARDER, Boolean.TRUE);
+        try {
+            return new MultiFormatReader().decode(new BinaryBitmap(new HybridBinarizer(source)), hints).getText();
+        } catch (NotFoundException ex) {
+            return new MultiFormatReader().decode(
+                    new BinaryBitmap(new GlobalHistogramBinarizer(source)), hints).getText();
+        }
     }
 
     private static byte[] sha(byte[] secret) throws Exception {
