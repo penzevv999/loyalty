@@ -36,6 +36,13 @@ app:
       retry-base: PT5S
       retry-cap: PT15M
 
+loyalty:
+  channels:
+    web:
+      enabled: false
+    external-wallet:
+      enabled: false
+
 management:
   endpoints:
     web:

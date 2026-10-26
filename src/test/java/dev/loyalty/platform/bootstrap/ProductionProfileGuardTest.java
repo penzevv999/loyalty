@@ -249,6 +249,37 @@ class ProductionProfileGuardTest {
     }
 
     @Test
+    void prodRejectsEnabledWebChannel() {
+        MockEnvironment environment = closedProductionEnvironment();
+        environment.setProperty("loyalty.channels.web.enabled", "true");
+
+        assertThatThrownBy(() -> ProductionProfileGuard.rejectUnsafeProduction(environment))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Web loyalty card");
+    }
+
+    @Test
+    void prodRejectsExternalWalletChannel() {
+        MockEnvironment environment = closedProductionEnvironment();
+        environment.setProperty("loyalty.channels.external-wallet.enabled", "true");
+
+        assertThatThrownBy(() -> ProductionProfileGuard.rejectUnsafeProduction(environment))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("External wallet");
+    }
+
+    @Test
+    void prodRejectsWebCardDemoSubject() {
+        MockEnvironment environment = closedProductionEnvironment();
+        environment.setProperty("loyalty.channels.web.subject.organization-id", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1");
+        environment.setProperty("loyalty.channels.web.subject.membership-id", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2");
+
+        assertThatThrownBy(() -> ProductionProfileGuard.rejectUnsafeProduction(environment))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("demo subject");
+    }
+
+    @Test
     void validProductionPropertiesPassTheGuard() {
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles("prod");
@@ -262,6 +293,18 @@ class ProductionProfileGuardTest {
 
         assertThatCode(() -> ProductionProfileGuard.rejectUnsafeProduction(environment))
                 .doesNotThrowAnyException();
+    }
+
+    private static MockEnvironment closedProductionEnvironment() {
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("prod");
+        environment.setProperty("spring.datasource.url", "jdbc:postgresql://db.internal:5432/loyalty");
+        environment.setProperty("spring.datasource.username", "loyalty");
+        environment.setProperty("spring.datasource.password", "review-nonlocal-placeholder");
+        environment.setProperty("app.security.dev-credentials-enabled", "false");
+        environment.setProperty("loyalty.channels.web.enabled", "false");
+        environment.setProperty("loyalty.channels.external-wallet.enabled", "false");
+        return environment;
     }
 
     private static StandardEnvironment canonicalProductionEnvironment() {

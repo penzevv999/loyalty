@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Карта лояльности</title>
+    <style>
+        :root {
+            color-scheme: light;
+            --ink: #2a1b12;
+            --muted: #6b5346;
+            --paper: #f4ecdf;
+            --card: #fffaf3;
+            --line: #e4d3c0;
+            --accent: #8d3d22;
+            --accent-soft: #f3e1d4;
+            --ok: #1f6b45;
+            --ok-soft: #e5f4eb;
+            --warn: #8a3b32;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background:
+                radial-gradient(circle at top, #f8e7cf 0, transparent 28rem),
+                var(--paper);
+            color: var(--ink);
+            font: 16px/1.45 "Avenir Next", "Segoe UI", sans-serif;
+        }
+        .wrap {
+            width: min(100%, 430px);
+            margin: 0 auto;
+            padding: 1rem 1rem 2rem;
+        }
+        .card {
+            background: var(--card);
+            border: 1px solid var(--line);
+            border-radius: 1.4rem;
+            padding: 1.25rem 1.1rem 1.4rem;
+            box-shadow: 0 16px 40px rgba(42, 27, 18, 0.08);
+        }
+        .eyebrow {
+            margin: 0;
+            color: var(--accent);
+            font-size: 0.78rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+        }
+        h1 {
+            margin: 0.35rem 0 0;
+            font-family: Palatino, "Iowan Old Style", Georgia, serif;
+            font-size: 2rem;
+            font-weight: 600;
+            line-height: 1.15;
+            overflow-wrap: anywhere;
+        }
+        .program, .notice, .value, .empty, .qr p, .reward {
+            overflow-wrap: anywhere;
+        }
+        .program { margin: 0.4rem 0 0; color: var(--muted); }
+        .notice {
+            margin: 1rem 0 0;
+            padding: 0.75rem 0.8rem;
+            border-radius: 0.8rem;
+            background: var(--accent-soft);
+        }
+        section { margin-top: 1.15rem; }
+        h2 {
+            margin: 0;
+            font-size: 0.95rem;
+        }
+        .value {
+            margin: 0.25rem 0 0;
+            font-family: Palatino, Georgia, serif;
+            font-size: 2.4rem;
+            line-height: 1;
+        }
+        .bar {
+            height: 0.7rem;
+            margin-top: 0.7rem;
+            border-radius: 999px;
+            background: #eadfce;
+            overflow: hidden;
+        }
+        .fill {
+            display: block;
+            height: 100%;
+            background: var(--accent);
+        }
+        .rewards { list-style: none; margin: 0.6rem 0 0; padding: 0; }
+        .reward {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            align-items: center;
+            gap: 0.5rem 0.75rem;
+            margin-top: 0.5rem;
+            padding: 0.75rem 0.8rem;
+            border-radius: 0.85rem;
+            background: #f7f1e8;
+        }
+        .reward b { font-weight: 650; }
+        .status-AVAILABLE { color: var(--ok); }
+        .status-REDEEMED { color: var(--muted); }
+        .status-REVOKED { color: var(--warn); }
+        .empty { margin: 0.55rem 0 0; color: var(--muted); }
+        .qr {
+            margin-top: 1.2rem;
+            padding: 0.9rem;
+            border: 1px dashed #c8b39f;
+            border-radius: 0.9rem;
+            color: var(--muted);
+        }
+        .qr h2 { color: var(--ink); }
+        .qr p { margin: 0.35rem 0 0; }
+        @media (min-width: 800px) {
+            .wrap { padding-top: 2.5rem; }
+        }
+    </style>
+</head>
+<body th:attr="data-phase=${card.phase}">
+<main class="wrap">
+    <article class="card">
+        <p class="eyebrow">Карта лояльности</p>
+        <h1 th:if="${card.organizationName != null}" th:text="${card.organizationName}">Кофейня</h1>
+        <p class="program" th:if="${card.programLine != null}" th:text="${card.programLine}">Программа</p>
+        <p class="notice" th:if="${card.notice != null}" th:text="${card.notice}">Состояние</p>
+
+        <section th:if="${card.pointsAmount != null}">
+            <h2>Доступные баллы</h2>
+            <p class="value" th:attr="data-points=${card.pointsAmount}" th:text="${card.pointsText}">0</p>
+        </section>
+
+        <section th:if="${card.stampProgress != null}">
+            <h2>Штампы до награды</h2>
+            <p class="value"
+               th:attr="data-progress=${card.stampProgress},data-threshold=${card.stampThreshold}"
+               th:text="${card.stampText}">0 из 0</p>
+            <div class="bar" th:if="${card.stampBarPercent != null}"
+                 role="progressbar"
+                 th:attr="aria-valuenow=${card.stampProgress},aria-valuemax=${card.stampThreshold},aria-valuemin=0,aria-label='Прогресс штампов'">
+                <span class="fill" th:style="|width: ${card.stampBarPercent}%|"></span>
+            </div>
+        </section>
+
+        <section th:if="${card.historicalPoints != null}">
+            <h2>Сохранённые баллы</h2>
+            <p class="value" th:attr="data-historical-points=${card.historicalPoints}" th:text="${card.historicalPointsText}">0</p>
+        </section>
+
+        <section th:if="${card.historicalStamps != null}">
+            <h2>Сохранённые штампы</h2>
+            <p class="value" th:text="${card.historicalStampsText}">0</p>
+        </section>
+
+        <section th:if="${card.showRewards}">
+            <h2>Награды</h2>
+            <p class="empty" th:if="${card.rewards.isEmpty()}">Наград пока нет</p>
+            <ul class="rewards" th:if="${!card.rewards.isEmpty()}">
+                <li class="reward" th:each="reward : ${card.rewards}" th:attr="data-reward-status=${reward.status}">
+                    <span th:text="${reward.label}">Награда</span>
+                    <b th:classappend="${'status-' + reward.status}" th:text="${reward.statusText}">Статус</b>
+                </li>
+            </ul>
+        </section>
+
+        <section class="qr" th:if="${card.showQr}">
+            <h2>QR для кассы</h2>
+            <p>Код для бариста появится отдельным этапом. Сейчас здесь нет рабочего QR.</p>
+        </section>
+    </article>
+</main>
+</body>
+</html>
