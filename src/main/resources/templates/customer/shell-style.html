@@ -1,0 +1,62 @@
+<style th:fragment="css">
+    :root {
+        --page-bg: #F0EDE6;
+        --shell-bg: #FBF9F5;
+        --shell-border: #E4DED3;
+        --espresso: #272622;
+        --text-primary: #292622;
+        --text-secondary: #817C72;
+        --accent-caramel: #D9A478;
+        --shell-max-width: 380px;
+        --shell-radius: 28px;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; max-width: 100%; }
+    body {
+        min-height: 100vh;
+        background: var(--page-bg);
+        color: var(--text-primary);
+        font: 16px/1.45 "Avenir Next", "Segoe UI", sans-serif;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    }
+    .card-shell {
+        box-sizing: border-box;
+        width: calc(100% - 24px);
+        max-width: var(--shell-max-width);
+        margin: 24px auto;
+        padding: 20px 16px;
+        background: var(--shell-bg);
+        border: 1px solid var(--shell-border);
+        border-radius: var(--shell-radius);
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.04);
+    }
+    h1 { margin: 0 0 0.4rem; font-size: 1.6rem; }
+    p { margin: 0 0 0.8rem; overflow-wrap: anywhere; }
+    label { display: block; margin: 0.8rem 0 0.3rem; }
+    input[type="tel"], input[type="text"] {
+        width: 100%;
+        padding: 0.75rem 0.8rem;
+        border: 1px solid var(--shell-border);
+        border-radius: 16px;
+        background: #fff;
+        color: var(--text-primary);
+        font: inherit;
+    }
+    .check { display: flex; gap: 0.6rem; align-items: flex-start; margin: 0.9rem 0; }
+    button, .link {
+        display: inline-block;
+        margin-top: 0.4rem;
+        padding: 0.8rem 1rem;
+        border: 0;
+        border-radius: 16px;
+        background: var(--espresso);
+        color: var(--page-bg);
+        font: inherit;
+        text-decoration: none;
+    }
+    .notice { color: var(--text-secondary); }
+    .code { font-size: 1.25rem; letter-spacing: 0.03em; }
+    @media (max-width: 430px) {
+        .card-shell { margin-top: 12px; margin-bottom: 12px; }
+    }
+</style>

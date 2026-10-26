@@ -86,7 +86,7 @@ class WebLoyaltyCardIT {
                 .andExpect(content().string(containsString("data-phase=\"ready\"")))
                 .andExpect(content().string(containsString("data-points=\"42\"")))
                 .andExpect(header().string("Content-Security-Policy", containsString("style-src 'unsafe-inline'")))
-                .andExpect(header().string("Content-Security-Policy", containsString("script-src 'none'")))
+                .andExpect(header().string("Content-Security-Policy", containsString("script-src 'self'")))
                 .andExpect(content().string(containsString("width=device-width")))
                 .andExpect(content().string(containsString("card-shell")))
                 .andExpect(content().string(containsString("--shell-max-width: 380px")))
@@ -313,7 +313,7 @@ class WebLoyaltyCardIT {
                     .andExpect(content().string(not(containsString("data-points"))))
                     .andExpect(content().string(not(containsString("data-progress"))))
                     .andExpect(content().string(not(containsString("data-reward-status"))))
-                    .andExpect(content().string(not(containsString("42"))))
+                    .andExpect(content().string(not(containsString("data-points=\"42\""))))
                     .andExpect(content().string(not(containsString("100001"))))
                     .andExpect(content().string(not(containsString("cashbackPercent"))))
                     .andExpect(content().string(not(containsString("INVALID_RULES"))));

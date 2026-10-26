@@ -249,13 +249,34 @@ class ProductionProfileGuardTest {
     }
 
     @Test
-    void prodRejectsEnabledWebChannel() {
+    void prodAllowsWebChannelWhenTheCardUsesCustomerAuthentication() {
         MockEnvironment environment = closedProductionEnvironment();
         environment.setProperty("loyalty.channels.web.enabled", "true");
+        environment.setProperty("loyalty.customer.registration.enabled", "true");
+        environment.setProperty("loyalty.customer.phone-key", "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=");
+
+        assertThatCode(() -> ProductionProfileGuard.rejectUnsafeProduction(environment))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void prodRejectsSmsOtpWithoutVerifier() {
+        MockEnvironment environment = closedProductionEnvironment();
+        environment.setProperty("loyalty.customer.registration.sms-otp.enabled", "true");
 
         assertThatThrownBy(() -> ProductionProfileGuard.rejectUnsafeProduction(environment))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("Web loyalty card");
+                .hasMessageContaining("SMS OTP");
+    }
+
+    @Test
+    void prodRejectsLocalCustomerPhoneKey() {
+        MockEnvironment environment = closedProductionEnvironment();
+        environment.setProperty("loyalty.customer.phone-key", "ERERERERERERERERERERERERERERERERERERERERERE=");
+
+        assertThatThrownBy(() -> ProductionProfileGuard.rejectUnsafeProduction(environment))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("phone key");
     }
 
     @Test

@@ -47,14 +47,14 @@ class FlywayHealthIT {
 
     @Test
     void flywayAppliesInfrastructureSchemaOnceAndHealthIsUp() throws Exception {
-        assertThat(historyCount()).isEqualTo(5);
-        assertThat(appliedVersions()).containsExactly("1", "2", "3", "4", "5");
+        assertThat(historyCount()).isEqualTo(6);
+        assertThat(appliedVersions()).containsExactly("1", "2", "3", "4", "5", "6");
         assertThat(appliedSuccessfully()).isTrue();
         assertThat(infrastructureSchemaExists()).isTrue();
 
         flyway.migrate();
 
-        assertThat(historyCount()).isEqualTo(5);
+        assertThat(historyCount()).isEqualTo(6);
         assertThat(status("/actuator/health")).isEqualTo("UP");
         assertThat(status("/actuator/health/liveness")).isEqualTo("UP");
         assertThat(status("/actuator/health/readiness")).isEqualTo("UP");
