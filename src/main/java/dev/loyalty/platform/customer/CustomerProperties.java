@@ -16,6 +16,7 @@ public class CustomerProperties {
     private boolean cookieSecure = true;
     private String phoneKey = "";
     private final Registration registration = new Registration();
+    private final Qr qr = new Qr();
 
     public Duration getSessionTtl() {
         return sessionTtl;
@@ -85,6 +86,10 @@ public class CustomerProperties {
         return registration;
     }
 
+    public Qr getQr() {
+        return qr;
+    }
+
     public static class Registration {
 
         private boolean enabled;
@@ -113,6 +118,67 @@ public class CustomerProperties {
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+    }
+
+    /**
+     * Customer QR stays off until a pilot turns it on. TTL is enforced on the server.
+     */
+    public static class Qr {
+
+        private boolean enabled;
+        private Duration ttl = Duration.ofSeconds(60);
+        private Duration refreshAfter = Duration.ofSeconds(45);
+        private Duration minInterval = Duration.ofSeconds(5);
+        private int maxPerWindow = 30;
+        private Duration rateWindow = Duration.ofMinutes(15);
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public Duration getTtl() {
+            return ttl;
+        }
+
+        public void setTtl(Duration ttl) {
+            this.ttl = ttl;
+        }
+
+        public Duration getRefreshAfter() {
+            return refreshAfter;
+        }
+
+        public void setRefreshAfter(Duration refreshAfter) {
+            this.refreshAfter = refreshAfter;
+        }
+
+        public Duration getMinInterval() {
+            return minInterval;
+        }
+
+        public void setMinInterval(Duration minInterval) {
+            this.minInterval = minInterval;
+        }
+
+        public int getMaxPerWindow() {
+            return maxPerWindow;
+        }
+
+        public void setMaxPerWindow(int maxPerWindow) {
+            this.maxPerWindow = maxPerWindow;
+        }
+
+        public Duration getRateWindow() {
+            return rateWindow;
+        }
+
+        public void setRateWindow(Duration rateWindow) {
+            this.rateWindow = rateWindow;
         }
     }
 }

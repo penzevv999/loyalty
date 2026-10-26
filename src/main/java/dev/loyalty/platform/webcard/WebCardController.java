@@ -3,6 +3,7 @@ package dev.loyalty.platform.webcard;
 import java.util.Optional;
 
 import dev.loyalty.platform.customer.CustomerCookies;
+import dev.loyalty.platform.customer.CustomerProperties;
 import dev.loyalty.platform.customer.CustomerUiProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -23,6 +24,7 @@ public class WebCardController {
     private final MemberCardReader reader;
     private final WebCardUiProperties ui;
     private final CustomerUiProperties customerUi;
+    private final CustomerProperties customers;
     private final WebCardTexts texts;
 
     public WebCardController(
@@ -30,12 +32,14 @@ public class WebCardController {
             CustomerCardAccess access,
             MemberCardReader reader,
             WebCardUiProperties ui,
-            CustomerUiProperties customerUi) {
+            CustomerUiProperties customerUi,
+            CustomerProperties customers) {
         this.channels = channels;
         this.access = access;
         this.reader = reader;
         this.ui = ui;
         this.customerUi = customerUi;
+        this.customers = customers;
         this.texts = new WebCardTexts(ui);
     }
 
@@ -64,6 +68,8 @@ public class WebCardController {
         model.addObject("ui", ui);
         model.addObject("customerUi", customerUi);
         model.addObject("csrf", csrf);
+        model.addObject("qrEnabled", customers.getQr().isEnabled());
+        model.addObject("qrEligible", "ready".equals(view.phase()) || "incomplete".equals(view.phase()) || "error".equals(view.phase()));
         model.setStatus(status);
         return model;
     }

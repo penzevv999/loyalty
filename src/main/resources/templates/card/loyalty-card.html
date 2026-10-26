@@ -129,6 +129,9 @@
         .empty { margin: 0.75rem 0 0; }
         .qr { margin-top: 4px; padding-top: 0.95rem; border-top: 1px solid var(--divider); }
         .qr p { margin: 0.35rem 0 0; }
+        .qr img { display: block; width: min(100%, 280px); height: auto; margin: 12px auto 0; image-rendering: pixelated; }
+        .qr img[hidden] { display: none; }
+        #qr-timer { font-variant-numeric: tabular-nums; color: var(--text-secondary); }
         footer { margin: 14px 0 0; font-size: 0.92rem; color: var(--text-primary); }
         .logout { margin: 12px 0 0; }
         .logout button {
@@ -200,9 +203,17 @@
         </ul>
     </section>
 
-    <section class="qr" th:if="${card.showQr}">
+    <section class="qr" th:if="${card.showQr or (qrEnabled and card.phase == 'error')}">
         <h2 th:text="${ui.labels.qrHeading}"></h2>
-        <p th:text="${ui.messages.qrPending}"></p>
+        <p th:if="${!qrEnabled}" th:text="${ui.messages.qrPending}"></p>
+        <div th:if="${qrEnabled}"
+             id="customer-qr"
+             th:attr="data-enabled=${qrEnabled},data-eligible=${qrEligible},data-show=${ui.messages.qrShow},data-remaining=${ui.messages.qrRemaining},data-refreshing=${ui.messages.qrRefreshing},data-offline=${ui.messages.qrOffline},data-session=${ui.messages.qrSessionClosed},data-disabled=${ui.messages.qrDisabled},data-unavailable=${ui.messages.qrUnavailable},data-expired=${ui.messages.qrExpired}">
+            <p id="qr-caption" th:text="${ui.messages.qrShow}"></p>
+            <img id="qr-image" th:attr="alt=${ui.labels.qrHeading}" hidden>
+            <p id="qr-timer"></p>
+            <p id="qr-status"></p>
+        </div>
     </section>
 
     <footer th:if="${card.phase == 'ready' or card.phase == 'frozen'}" th:text="${ui.footer}"></footer>
@@ -210,6 +221,7 @@
         <input type="hidden" name="_csrf" th:value="${csrf.token}">
         <button type="submit" th:text="${customerUi.logout}"></button>
     </form>
+    <script th:if="${qrEnabled}" src="/assets/customer-qr.js"></script>
 </main>
 </body>
 </html>

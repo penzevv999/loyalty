@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title th:text="${ui.title}"></title>
+    <style>
+        :root { color-scheme: light; }
+        * { box-sizing: border-box; }
+        html, body { margin: 0; max-width: 100%; }
+        body {
+            min-height: 100vh;
+            overflow-x: hidden;
+            background: #F0EDE6;
+            color: #292622;
+            font: 16px/1.45 "Avenir Next", "Segoe UI", sans-serif;
+        }
+        main {
+            width: min(420px, calc(100% - 24px));
+            margin: 16px auto;
+            padding: 16px;
+            background: #FBF9F5;
+            border: 1px solid #E4DED3;
+            border-radius: 24px;
+        }
+        h1 { margin: 0; font-size: 1.6rem; }
+        p { overflow-wrap: anywhere; }
+        video, canvas { width: 100%; max-width: 100%; border-radius: 16px; background: #272622; }
+        label, button, input, select { display: block; width: 100%; }
+        input {
+            margin-top: 6px;
+            padding: 12px;
+            border: 1px solid #E4DED3;
+            border-radius: 12px;
+            font: inherit;
+        }
+        button {
+            margin-top: 12px;
+            padding: 12px 16px;
+            border: 0;
+            border-radius: 999px;
+            background: #272622;
+            color: #FBF9F5;
+            font: inherit;
+        }
+        button[hidden], video[hidden] { display: none; }
+        .result { min-height: 1.4em; font-weight: 650; }
+    </style>
+</head>
+<body>
+<main id="staff-qr"
+      th:attr="data-success=${ui.success},data-rejected=${ui.rejected},data-expired=${ui.expired},data-consumed=${ui.consumed},data-revoked=${ui.revoked},data-inactive=${ui.inactive},data-disabled=${ui.disabled},data-camera=${ui.cameraUnavailable},data-organization-label=${ui.organizationLabel},data-membership-label=${ui.membershipLabel}">
+    <h1 th:text="${ui.title}"></h1>
+    <p th:text="${ui.lead}"></p>
+    <label th:text="${ui.locationLabel}"></label>
+    <select id="qr-location">
+        <option th:each="location : ${locations}" th:value="${location.id}" th:text="${location.label}"></option>
+    </select>
+    <button id="qr-start" type="button" th:text="${ui.startCamera}"></button>
+    <button id="qr-stop" type="button" hidden th:text="${ui.stopCamera}"></button>
+    <video id="qr-camera" hidden autoplay playsinline muted></video>
+    <canvas id="qr-frame" hidden></canvas>
+    <label th:text="${ui.manualLabel}"></label>
+    <input id="qr-manual" type="text" autocomplete="off" spellcheck="false" th:attr="aria-label=${ui.manualLabel}">
+    <button id="qr-submit" type="button" th:text="${ui.manualSubmit}"></button>
+    <p id="qr-result" class="result"></p>
+    <button id="qr-next" type="button" hidden th:text="${ui.next}"></button>
+</main>
+<script src="/assets/jsQR.js"></script>
+<script src="/assets/staff-qr.js"></script>
+</body>
+</html>

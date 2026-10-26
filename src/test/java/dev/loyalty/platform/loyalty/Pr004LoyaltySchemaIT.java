@@ -108,7 +108,7 @@ class Pr004LoyaltySchemaIT {
     void ldb01To08FlywayObjectsAndNoLoyaltyApi() throws Exception {
         assertThat(jdbc.queryForList(
                 "select version from flyway_schema_history where success order by installed_rank", String.class))
-                .containsExactly("1", "2", "3", "4", "5", "6");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7");
         assertThat(jdbc.queryForObject(
                 "select count(*) from flyway_schema_history where not success", Integer.class)).isZero();
         int history = jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class);
@@ -138,7 +138,8 @@ class Pr004LoyaltySchemaIT {
                         "V3__infrastructure_outbox.sql",
                         "V4__loyalty_engine.sql",
                         "V5__identity_membership_security.sql",
-                        "V6__customer_registration_session.sql");
+                        "V6__customer_registration_session.sql",
+                        "V7__customer_qr_presentation.sql");
         assertThat(sha1(Path.of("src/main/resources/db/migration/V1__bootstrap.sql"))).isEqualTo(V1_SHA1);
         assertThat(sha1(Path.of("src/main/resources/db/migration/V2__identity_organizations_customers.sql"))).isEqualTo(V2_SHA1);
         assertThat(sha1(Path.of("src/main/resources/db/migration/V3__infrastructure_outbox.sql"))).isEqualTo(V3_SHA1);

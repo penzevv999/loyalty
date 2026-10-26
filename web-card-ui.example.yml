@@ -18,3 +18,7 @@ loyalty:
         reward-progress: "Ещё {remaining} до следующей награды"
         empty-rewards: "Наград пока нет"
         qr-pending: "QR-код появится здесь после подключения"
+        qr-show: "Покажите код бариста"
+        qr-remaining: "Осталось {seconds} с"
+        qr-offline: "Нет соединения. Код обновится, когда связь вернётся."
+        qr-disabled: "QR для кассы сейчас выключен."

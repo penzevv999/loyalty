@@ -216,6 +216,7 @@ public class CustomerSessionService {
                 CustomerTokens.sha256(sessionToken, CustomerTokens.SESSION_BYTES),
                 now,
                 CustomerAccessPolicy.sessionExpiry(now, properties.getSessionTtl()));
+        store.revokePresentationsOfUnusableSessions(grant.customerId(), now);
         return sessionToken;
     }
 
