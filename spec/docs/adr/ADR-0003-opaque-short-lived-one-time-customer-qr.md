@@ -8,7 +8,7 @@
 
 ## Решение
 
-Клиент получает непрозрачный код версии `lq1.` на 256 битах `SecureRandom`. Сервер хранит SHA-256. Код живёт 60 секунд по умолчанию, принимается один раз и привязан к customer, organization, membership, customer session и одной presentation. Повторная выдача в той же сессии отзывает предыдущий код. Logout и recovery отзывают код вместе с сессией.
+Клиент получает непрозрачный код версии `lq1.` на 256 битах `SecureRandom`. Сервер хранит SHA-256. Настроенный срок по умолчанию 60 секунд, но `expires_at` не позже `CustomerSession.expiresAt`. Код принимается один раз и привязан к customer, organization, membership, customer session и одной presentation. Повторная выдача в той же сессии отзывает предыдущий код. Logout и recovery отзывают код вместе с сессией.
 
 Проверка идёт от `StaffSession` и назначения `BARISTA` на location. QR не доказывает права сотрудника. `HolderProofVerifier` не меняется и в production остаётся fail-closed.
 

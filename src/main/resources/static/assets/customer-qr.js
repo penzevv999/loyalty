@@ -11,13 +11,19 @@
   var refreshHandle = 0;
   var hideHandle = 0;
   var retryHandle = 0;
-  var receivedAt = 0;
+  var startedAt = 0;
   var ttlMs = 0;
+  var renewMs = 0;
   var refreshMs = 0;
   var inFlight = false;
+  var renewing = false;
 
   function text(name) {
     return root.getAttribute(name) || '';
+  }
+
+  function monotonic() {
+    return window.performance && typeof performance.now === 'function' ? performance.now() : Date.now();
   }
 
   function clearImage() {
@@ -31,10 +37,23 @@
   }
 
   function remainingMs() {
-    if (!receivedAt || !ttlMs) {
+    if (!startedAt || ttlMs <= 0) {
       return 0;
     }
-    return Math.max(0, ttlMs - (Date.now() - receivedAt));
+    return Math.max(0, ttlMs - (monotonic() - startedAt));
+  }
+
+  function renewOnce() {
+    if (renewing || window.location.search.indexOf('qr-renewed=1') >= 0) {
+      return;
+    }
+    renewing = true;
+    window.location.assign('/card?qr-renewed=1');
+  }
+
+  function finishExpired() {
+    clearImage();
+    status.textContent = text('data-expired');
   }
 
   function paintTimer() {
@@ -42,29 +61,53 @@
       return;
     }
     var left = remainingMs();
-    if (left <= 0) {
-      clearImage();
-      status.textContent = text('data-expired');
+    var seconds = Math.floor(left / 1000);
+    if (seconds <= 0) {
+      finishExpired();
       return;
     }
-    timer.textContent = text('data-remaining').replace('{seconds}', String(Math.ceil(left / 1000)));
+    timer.textContent = text('data-remaining').replace('{seconds}', String(seconds));
   }
 
   function schedule() {
     window.clearTimeout(refreshHandle);
     window.clearTimeout(hideHandle);
-    var elapsed = Date.now() - receivedAt;
-    refreshHandle = window.setTimeout(function () { load(true); }, Math.max(0, refreshMs - elapsed));
+    var elapsed = monotonic() - startedAt;
+    if (refreshMs > 0 && refreshMs < ttlMs) {
+      refreshHandle = window.setTimeout(function () { load(true); }, Math.max(0, refreshMs - elapsed));
+    }
     hideHandle = window.setTimeout(function () {
-      clearImage();
-      status.textContent = text('data-expired');
-      load(true);
+      finishExpired();
+      if (refreshMs > 0) {
+        load(true);
+      } else {
+        window.setTimeout(renewOnce, Math.max(0, renewMs - (monotonic() - startedAt)));
+      }
     }, Math.max(0, ttlMs - elapsed));
   }
 
   function fail(message) {
+    window.clearTimeout(refreshHandle);
+    window.clearTimeout(hideHandle);
     clearImage();
+    startedAt = 0;
+    ttlMs = 0;
     status.textContent = message;
+  }
+
+  function applyLifetime(response, sentAt) {
+    var serverNow = Date.parse(response.headers.get('X-QR-Server-Time') || '');
+    var serverExpires = Date.parse(response.headers.get('X-QR-Expires-At') || '');
+    var headerTtl = Number(response.headers.get('X-QR-Ttl-Seconds') || '0') * 1000;
+    var serverRemaining = Number.isFinite(serverNow) && Number.isFinite(serverExpires)
+      ? serverExpires - serverNow
+      : headerTtl;
+    var rtt = Math.max(0, monotonic() - sentAt);
+    renewMs = Math.max(0, serverRemaining) + 400;
+    ttlMs = Math.max(0, serverRemaining - rtt);
+    var refreshHeader = Number(response.headers.get('X-QR-Refresh-After-Seconds') || '0') * 1000;
+    refreshMs = refreshHeader > 0 && refreshHeader < ttlMs ? refreshHeader : 0;
+    startedAt = monotonic();
   }
 
   function load(silent) {
@@ -79,6 +122,7 @@
     if (inFlight) {
       return;
     }
+    window.clearTimeout(retryHandle);
     inFlight = true;
     if (!silent) {
       status.textContent = text('data-refreshing');
@@ -86,6 +130,7 @@
     var csrf = document.querySelector('input[name="_csrf"]');
     var body = new URLSearchParams();
     body.set('_csrf', csrf ? csrf.value : '');
+    var sentAt = monotonic();
     fetch('/card/qr', {
       method: 'POST',
       credentials: 'same-origin',
@@ -94,8 +139,11 @@
       body: body.toString()
     }).then(function (response) {
       if (response.status === 401 || response.status === 403) {
-        fail(text('data-session'));
-        return null;
+        return response.json().then(function (payload) {
+          return { closed: true, code: payload && payload.code };
+        }).catch(function () {
+          return { closed: true, code: '' };
+        });
       }
       if (response.status === 404) {
         fail(text('data-disabled'));
@@ -105,15 +153,24 @@
         fail(text('data-unavailable'));
         return null;
       }
-      ttlMs = Number(response.headers.get('X-QR-Ttl-Seconds') || '60') * 1000;
-      refreshMs = Number(response.headers.get('X-QR-Refresh-After-Seconds') || '45') * 1000;
-      if (!refreshMs || refreshMs >= ttlMs) {
-        refreshMs = Math.floor(ttlMs * 0.75);
+      applyLifetime(response, sentAt);
+      if (ttlMs < 1000) {
+        fail(text('data-expired'));
+        if (refreshMs <= 0) {
+          window.setTimeout(renewOnce, Math.max(0, renewMs));
+        }
+        return null;
       }
-      receivedAt = Date.now();
       return response.blob();
     }).then(function (blob) {
       if (!blob) {
+        return;
+      }
+      if (blob.closed) {
+        fail(text('data-session'));
+        if (blob.code === 'SESSION_CLOSED') {
+          window.setTimeout(renewOnce, 1100);
+        }
         return;
       }
       if (blobUrl) {
@@ -127,9 +184,9 @@
       paintTimer();
       schedule();
     }).catch(function () {
-      if (remainingMs() <= 0) {
-        clearImage();
-      }
+      clearImage();
+      startedAt = 0;
+      ttlMs = 0;
       status.textContent = text('data-offline');
       window.clearTimeout(retryHandle);
       retryHandle = window.setTimeout(function () { load(true); }, 3000);
@@ -138,15 +195,23 @@
     });
   }
 
-  window.setInterval(paintTimer, 1000);
+  window.setInterval(paintTimer, 250);
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState !== 'visible') {
       return;
     }
-    if (remainingMs() <= 0) {
-      clearImage();
-      status.textContent = receivedAt ? text('data-expired') : '';
-      load(true);
+    if (startedAt && refreshMs <= 0 && monotonic() - startedAt >= renewMs) {
+      finishExpired();
+      renewOnce();
+      return;
+    }
+    if (remainingMs() < 1000) {
+      if (startedAt) {
+        finishExpired();
+        if (refreshMs > 0) {
+          load(true);
+        }
+      }
       return;
     }
     paintTimer();

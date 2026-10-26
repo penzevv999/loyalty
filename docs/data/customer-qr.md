@@ -12,7 +12,7 @@
 | `organization_id`, `customer_id`, `membership_id` | Владелец кода |
 | `customer_session_id` | Сессия, которая его выпустила |
 | `token_hash` | Единственный секрет в базе |
-| `issued_at`, `expires_at` | Окно. `expires_at > issued_at` |
+| `issued_at`, `expires_at` | Окно. `expires_at > issued_at`. `expires_at` не позже `customer_session.expires_at`: `min(issued_at + настроенный TTL, session.expires_at)` |
 | `consumed_at` | Момент успешного scan |
 | `consumed_by_staff_session_id` | Какая staff-сессия приняла код |
 | `consumed_at_location_id` | Точка приёма |
@@ -33,7 +33,7 @@
 
 ## Что обеспечивает Java, а не SQL
 
-- TTL сравнивается с `clock_timestamp()` после row lock.
+- `expires_at` записывается как `min(issued_at + настроенный TTL, customer_session.expires_at)` по `clock_timestamp()` после замков выдачи. Consume сравнивает и presentation, и сессию с `clock_timestamp()` после своих замков.
 - Флаги, demo subject, статус membership `ACTIVE` и роль `BARISTA`.
 - Чужой сотрудник не отличает «кода нет» от «код не вашей кофейни».
 - Logout и recovery ставят `revoked_at` в той же транзакции, что и отзыв сессии.

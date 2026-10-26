@@ -189,6 +189,7 @@ class CustomerQrIT {
         assertThat(verify(barista, second.payload(), shop.locationId(), null, null)).contains("\"identified\":true");
         String script = mvc.perform(get("/assets/customer-qr.js")).andReturn().getResponse().getContentAsString();
         assertThat(script).doesNotContain("localStorage").doesNotContain("sessionStorage").doesNotContain("caches");
+        assertThat(script).contains("X-QR-Expires-At").contains("X-QR-Server-Time").contains("performance.now");
         String worker = mvc.perform(get("/sw.js")).andReturn().getResponse().getContentAsString();
         assertThat(worker).doesNotContain("/card/qr").doesNotContain("lq1.");
     }
@@ -210,6 +211,126 @@ class CustomerQrIT {
         } finally {
             customers.getQr().setMinInterval(Duration.ZERO);
         }
+    }
+
+    @Test
+    void qrExpiryStaysInsideTheCustomerSession() throws Exception {
+        WebCardSeed seed = new WebCardSeed(jdbc);
+        WebCardSeed.Shop shop = seed.shop(UUID.randomUUID(), UUID.randomUUID(), "Короткий");
+        String barista = assignBarista(shop);
+        Joined joined = register(shop, "+79990001014");
+        MvcResult card = mvc.perform(get("/card").cookie(joined.session(), joined.device())).andReturn();
+
+        assertThat(jdbc.queryForObject("""
+                select expires_at > clock_timestamp() + interval '60 seconds'
+                from customers.customer_session
+                where verifier_hash = ?
+                """, Boolean.class, CustomerTokens.sha256(joined.session().getValue(), 32))).isTrue();
+        Issued full = issue(joined.session(), card);
+        assertThat(jdbc.queryForObject("""
+                select p.expires_at <= s.expires_at
+                   and p.expires_at <= p.issued_at + interval '60 seconds'
+                   and p.expires_at > p.issued_at + interval '59 seconds'
+                from customers.customer_qr_presentation p
+                join customers.customer_session s on s.id = p.customer_session_id
+                where p.token_hash = ?
+                """, Boolean.class, QrPayload.parse(full.payload()).orElseThrow().hash())).isTrue();
+
+        jdbc.update("""
+                update customers.customer_session
+                set created_at = clock_timestamp() - interval '1 hour',
+                    expires_at = clock_timestamp() + interval '4 seconds'
+                where verifier_hash = ?
+                """, CustomerTokens.sha256(joined.session().getValue(), 32));
+        MvcResult shortCard = mvc.perform(get("/card").cookie(joined.session(), joined.device())).andReturn();
+        MvcResult shortQr = mvc.perform(post("/card/qr").cookie(joined.session()).with(csrf(shortCard)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", containsString("no-store")))
+                .andExpect(header().string("X-QR-Refresh-After-Seconds", "0"))
+                .andExpect(header().exists("X-QR-Server-Time"))
+                .andReturn();
+        int announced = Integer.parseInt(shortQr.getResponse().getHeader("X-QR-Ttl-Seconds"));
+        assertThat(announced).isBetween(1, 4);
+        assertThat(shortQr.getResponse().getHeader("X-QR-Expires-At")).doesNotContain("lq1.");
+        String shortPayload = decode(shortQr.getResponse().getContentAsByteArray());
+        assertThat(jdbc.queryForObject("""
+                select p.expires_at <= s.expires_at
+                   and p.expires_at > clock_timestamp()
+                   and p.expires_at <= p.issued_at + interval '4 seconds'
+                from customers.customer_qr_presentation p
+                join customers.customer_session s on s.id = p.customer_session_id
+                where p.token_hash = ?
+                """, Boolean.class, QrPayload.parse(shortPayload).orElseThrow().hash())).isTrue();
+
+        jdbc.update("""
+                update customers.customer_session
+                set expires_at = clock_timestamp() - interval '1 second'
+                where verifier_hash = ?
+                """, CustomerTokens.sha256(joined.session().getValue(), 32));
+        mvc.perform(post("/card/qr").cookie(joined.session()).with(csrf(shortCard)))
+                .andExpect(status().isForbidden())
+                .andExpect(content().string(containsString("SESSION_CLOSED")));
+
+        Joined waiting = register(shop, "+79990001015");
+        MvcResult waitingCard = mvc.perform(get("/card").cookie(waiting.session(), waiting.device())).andReturn();
+        UUID waitingCustomer = jdbc.queryForObject(
+                "select customer_id from customers.customer_session where verifier_hash = ?",
+                UUID.class, CustomerTokens.sha256(waiting.session().getValue(), 32));
+        try (Connection hold = dataSource.getConnection()) {
+            hold.setAutoCommit(false);
+            lockCustomer(hold, waitingCustomer);
+            expireSessionSoon(hold, waitingCustomer);
+            ExecutorService waiter = Executors.newSingleThreadExecutor();
+            try {
+                Future<Object> scan = waiter.submit(() -> {
+                    try {
+                        return qr.issue(waiting.session().getValue());
+                    } catch (DomainFailure failure) {
+                        return failure.code();
+                    }
+                });
+                assertThat(awaitLockWait(scan)).isTrue();
+                Thread.sleep(1500);
+                hold.commit();
+                assertThat(scan.get(10, TimeUnit.SECONDS)).isEqualTo("SESSION_CLOSED");
+            } finally {
+                waiter.shutdownNow();
+                hold.rollback();
+            }
+        }
+
+        Joined consumed = register(shop, "+79990001016");
+        MvcResult consumedCard = mvc.perform(get("/card").cookie(consumed.session(), consumed.device())).andReturn();
+        Issued live = issue(consumed.session(), consumedCard);
+        UUID consumedCustomer = jdbc.queryForObject(
+                "select customer_id from customers.customer_session where verifier_hash = ?",
+                UUID.class, CustomerTokens.sha256(consumed.session().getValue(), 32));
+        try (Connection hold = dataSource.getConnection()) {
+            hold.setAutoCommit(false);
+            lockCustomer(hold, consumedCustomer);
+            expireSessionSoon(hold, consumedCustomer);
+            ExecutorService waiter = Executors.newSingleThreadExecutor();
+            try {
+                Future<Object> scan = waiter.submit(() -> {
+                    try {
+                        return qr.consume(principal(shop), live.payload(), shop.locationId());
+                    } catch (DomainFailure failure) {
+                        return failure.code();
+                    }
+                });
+                assertThat(awaitLockWait(scan)).isTrue();
+                Thread.sleep(1500);
+                hold.commit();
+                assertThat(scan.get(10, TimeUnit.SECONDS)).isEqualTo("QR_EXPIRED");
+            } finally {
+                waiter.shutdownNow();
+                hold.rollback();
+            }
+        }
+        assertThat(jdbc.queryForObject("""
+                select consumed_at is null from customers.customer_qr_presentation where token_hash = ?
+                """, Boolean.class, QrPayload.parse(live.payload()).orElseThrow().hash())).isTrue();
+        assertThat(verifyRaw(barista, live.payload(), shop.locationId())).contains("QR_EXPIRED");
     }
 
     @Test
@@ -594,6 +715,8 @@ class CustomerQrIT {
                 .andExpect(header().string("Cache-Control", containsString("no-store")))
                 .andExpect(header().string("X-QR-Ttl-Seconds", "60"))
                 .andExpect(header().string("X-QR-Refresh-After-Seconds", "45"))
+                .andExpect(header().exists("X-QR-Server-Time"))
+                .andExpect(header().exists("X-QR-Expires-At"))
                 .andReturn();
         for (String name : result.getResponse().getHeaderNames()) {
             String value = result.getResponse().getHeader(name);
@@ -726,6 +849,18 @@ class CustomerQrIT {
             Thread.sleep(40);
         }
         return false;
+    }
+
+    private static void expireSessionSoon(Connection connection, UUID customer) throws Exception {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                update customers.customer_session
+                set created_at = clock_timestamp() - interval '1 hour',
+                    expires_at = clock_timestamp() + interval '1 second'
+                where customer_id = ? and revoked_at is null
+                """)) {
+            statement.setObject(1, customer);
+            statement.executeUpdate();
+        }
     }
 
     private static void lockCustomer(Connection connection, UUID customer) throws Exception {

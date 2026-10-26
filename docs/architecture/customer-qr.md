@@ -21,7 +21,13 @@ QR в этом сервисе только идентифицирует клие
 
 Payload: `lq1.` и 32 байта из `SecureRandom`, в base64url без padding. В PostgreSQL хранится только SHA-256 этих 32 байт. В payload нет телефона, токенов сессии, устройства, recovery-кода, постоянного credential membership и финансовых данных.
 
-Срок задаётся `loyalty.customer.qr.ttl` (по умолчанию 60 секунд) и проверяется сервером по `clock_timestamp()` после захвата блокировок. Клиентский таймер считает время от получения ответа и прячет картинку, когда это время вышло. Он не решает, действителен ли код.
+Срок кода не длиннее сессии:
+
+`effectiveExpiresAt = min(issuedAt + loyalty.customer.qr.ttl, customerSession.expiresAt)`
+
+`issuedAt` — это `clock_timestamp()` после замков выдачи. Настроенный TTL по умолчанию 60 секунд. Если до конца `CustomerSession` меньше секунды, выдача отвечает `403 SESSION_CLOSED` и строку не создаёт. Если сессия ещё жива, но короче настроенного TTL, код выдаётся на оставшееся время, а `X-QR-Refresh-After-Seconds` равен `0`: повторный POST в ту же умирающую сессию не планируется. Картинка скрывается по консервативному остатку. Переход на `/card` ждёт, пока истечёт серверный срок, и выполняется один раз. Уже принятый trusted-device lifecycle выпускает новую сессию только когда текущая перестала быть действительной.
+
+Consume заново читает `clock_timestamp()` после своих замков и отклоняет код, когда вышло время presentation или `CustomerSession`. Клиентский таймер это не заменяет. Он берёт разницу `X-QR-Expires-At − X-QR-Server-Time`, вычитает полное время запроса и считает остаток по `performance.now()`. В ноль картинка скрывается сразу. Ошибка обновления тоже убирает прежнюю картинку. Часы телефона в расчёт не входят.
 
 Повторная выдача в той же `CustomerSession` отзывает предыдущий неиспользованный код этой сессии. Живая сессия того же клиента свой код не теряет. Logout и recovery отзывают сессии клиента и их QR в той же транзакции. Обновление сессии через trusted device отзывает QR только у уже истёкших или отозванных сессий.
 
@@ -39,8 +45,8 @@ sequenceDiagram
     Issue->>DB: FOR UPDATE customer, затем session
     Note over Issue,DB: clock_timestamp() после блокировок
     Issue->>DB: revoke QR этой сессии, insert token_hash
-    Issue-->>PWA: PNG, Cache-Control no-store, TTL headers
-    Scan->>DB: FOR UPDATE customer, presentation, session, staff_session
+    Issue-->>PWA: PNG, Cache-Control no-store, effective expiry headers
+    Scan->>DB: FOR UPDATE customer, затем presentation, затем session, затем staff_session
     Note over Scan,DB: clock_timestamp() после блокировок
     Scan->>DB: проверка barista и location, один UPDATE consume
     Scan-->>Scan: membership, organization, location
@@ -50,14 +56,24 @@ sequenceDiagram
 
 ## Блокировки
 
-Порядок после поиска по hash без блокировки:
+Оба пути сначала ищут строку по hash без блокировки и затем берут `customers.customer` `FOR UPDATE`. Это тот же первый замок, что у refresh, logout и recovery в PR-007-B. Дальше порядки разные, и это не один общий список.
 
-1. `customers.customer` `FOR UPDATE` — тот же первый замок, что у refresh, logout и recovery.
+Выдача: `Customer → CustomerSession → QR presentation`.
+
+1. `customers.customer` `FOR UPDATE`.
 2. `customers.customer_session` `FOR UPDATE`.
-3. На consume: `customers.customer_qr_presentation` `FOR UPDATE`.
-4. На consume: `identity.staff_session` `FOR UPDATE`.
+3. Отзыв прежнего кода этой сессии и `INSERT` новой presentation. Новая строка и `StaffSession` здесь не блокируются.
 
-Organization, location, membership и role читаются без `FOR SHARE` / `FOR UPDATE`. MemberContext берёт share-блокировки организации раньше клиента. Повторять этот порядок после замка клиента нельзя: получится deadlock. Поэтому одновременный отзыв роли бариста не даёт гарантии сильнее уже принятого контракта B2. Отзыв `CustomerSession` и `StaffSession` сериализуется этими замками.
+Consume: `Customer → QR presentation → CustomerSession → StaffSession`.
+
+1. `customers.customer` `FOR UPDATE`.
+2. `customers.customer_qr_presentation` `FOR UPDATE`.
+3. `customers.customer_session` `FOR UPDATE`.
+4. `identity.staff_session` `FOR UPDATE`.
+
+Presentation на consume берётся раньше сессии, потому что сессия известна только из уже заблокированной строки кода. На выдаче сессия известна из cookie, поэтому она блокируется до вставки presentation. Менять рабочий порядок ради одного списка не нужно.
+
+Organization, location, membership и role читаются без `FOR SHARE` / `FOR UPDATE`. MemberContext берёт share-блокировки организации раньше клиента. Повторять этот порядок после замка клиента нельзя: получится deadlock. Поэтому одновременный отзыв роли бариста не даёт гарантии сильнее уже принятого контракта B2. Отзыв `CustomerSession` и `StaffSession` сериализуется этими замками. Транзакция не обещает сериализацию с ролью или организацией.
 
 Время TTL и срока сессий читается после ожидания замка, а не в начале транзакции: `now()` заморожен на старте транзакции и врёт, пока запрос ждёт.
 

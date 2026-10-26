@@ -19,13 +19,17 @@ import org.springframework.transaction.annotation.Transactional;
  * Customer QR identifies one presentation of a membership. It is not a CustomerSession,
  * not a StaffSession, and not a HolderProofVerifier decision.
  *
- * <p>Lock order, after the unlocked hash lookup: {@code customers.customer},
- * then {@code customers.customer_session}, then {@code customers.customer_qr_presentation}
- * on consume, then {@code identity.staff_session}. Organization and role rows are read
- * without locks so this path does not invert MemberContext's organization-before-customer
- * order. TTL uses {@code clock_timestamp()} only after those locks are held.
- * A failed consume rolls back and leaves an unexpired code usable. No loyalty balance,
- * ledger, stamp, reward, purchase, or outbox row is written.
+ * <p>Issuance and consume do not use one lock sequence. After the unlocked hash lookup:
+ * issuance locks {@code customers.customer}, then {@code customers.customer_session},
+ * and inserts the presentation without locking that new row or a staff session.
+ * Consume locks {@code customers.customer}, then {@code customers.customer_qr_presentation},
+ * then {@code customers.customer_session}, then {@code identity.staff_session}.
+ * Organization and role rows are read without locks so this path does not invert
+ * MemberContext's organization-before-customer order. Expiry is
+ * {@code min(issuedAt + configured TTL, customerSession.expiresAt)} using
+ * {@code clock_timestamp()} only after those locks. Less than one second of session
+ * life does not mint a code. A failed consume rolls back and leaves an unexpired code
+ * usable. No loyalty balance, ledger, stamp, reward, purchase, or outbox row is written.
  */
 @Service
 public class CustomerQrService {
@@ -79,22 +83,35 @@ public class CustomerQrService {
         if (!usable(session, customerId, now)) {
             throw closed();
         }
+        Duration remaining = Duration.between(now, session.expiresAt());
+        if (remaining.compareTo(Duration.ofSeconds(1)) < 0) {
+            throw closed();
+        }
         if (!qr.membershipAcceptsIdentification(session.organizationId(), session.customerId(), session.membershipId())
                 || LocalDemoFixture.isCanonical(session.organizationId(), session.membershipId())) {
             throw DomainFailure.of(403, "QR_UNAVAILABLE", "QR is unavailable");
         }
+        Instant configuredEnd = now.plus(ttl);
+        Instant expiresAt = configuredEnd.isBefore(session.expiresAt()) ? configuredEnd : session.expiresAt();
+        // The session ends first. Do not schedule another issue into that same dying session.
+        boolean sessionBound = !configuredEnd.isBefore(session.expiresAt());
+        Duration effective = Duration.between(now, expiresAt);
         enforceRate(session.id(), now);
         qr.revokeActive(session.id(), now);
         QrPayload.Parsed payload = QrPayload.issue();
-        Instant expiresAt = now.plus(ttl);
         try {
             qr.insert(UUID.randomUUID(), session, payload.hash(), now, expiresAt);
         } catch (DataAccessException ex) {
             throw DomainFailure.of(503, "SERVICE_UNAVAILABLE", "QR is unavailable");
         }
         credentials.event(session.organizationId(), session.customerId(), "QR_ISSUED");
-        Duration refresh = refreshAfter(ttl);
-        return new IssuedQr(QrPng.encode(payload.text()), expiresAt, ttl.toSeconds(), refresh.toSeconds());
+        Duration refresh = sessionBound ? Duration.ZERO : refreshAfter(effective);
+        return new IssuedQr(
+                QrPng.encode(payload.text()),
+                expiresAt,
+                now,
+                effective.toSeconds(),
+                refresh.toSeconds());
     }
 
     /**
@@ -210,7 +227,12 @@ public class CustomerQrService {
         return DomainFailure.of(400, "QR_REJECTED", "QR was not accepted");
     }
 
-    public record IssuedQr(byte[] png, Instant expiresAt, long ttlSeconds, long refreshAfterSeconds) {
+    public record IssuedQr(
+            byte[] png,
+            Instant expiresAt,
+            Instant serverTime,
+            long ttlSeconds,
+            long refreshAfterSeconds) {
     }
 
     public record LocationChoice(UUID id, String label) {
