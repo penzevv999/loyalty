@@ -37,6 +37,9 @@ public class TraceAndSecurityHeaderFilter extends OncePerRequestFilter {
     }
 
     private static String contentSecurityPolicy(HttpServletRequest request) {
+        if ("/sw.js".equals(request.getRequestURI())) {
+            return "default-src 'none'; script-src 'self'; connect-src 'self'";
+        }
         if (customerPage(request.getRequestURI())) {
             return "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; script-src 'self'; "
                     + "manifest-src 'self'; base-uri 'none'; form-action 'self'";

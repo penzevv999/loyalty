@@ -1,6 +1,9 @@
 package dev.loyalty.platform.customer;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -16,27 +19,28 @@ public class CustomerSessionService {
     private final CustomerProperties properties;
     private final PhoneSealer phones;
     private final RefreshGrace grace;
-    private final java.time.Clock clock;
 
     public CustomerSessionService(
             CustomerCredentialStore store,
             CredentialIssuer issuer,
             CustomerProperties properties,
             PhoneSealer phones,
-            RefreshGrace grace,
-            java.time.Clock clock) {
+            RefreshGrace grace) {
         this.store = store;
         this.issuer = issuer;
         this.properties = properties;
         this.phones = phones;
         this.grace = grace;
-        this.clock = clock;
     }
 
     @Transactional
     public OpenResult open(String sessionToken, String deviceToken, boolean allowRefresh) {
-        Instant now = clock.instant();
         byte[] sessionHash = CustomerTokens.sha256(sessionToken, CustomerTokens.SESSION_BYTES);
+        byte[] deviceHash = CustomerTokens.sha256(deviceToken, CustomerTokens.SESSION_BYTES);
+        UUID sessionCustomer = sessionHash == null ? null : store.customerOfSession(sessionHash).orElse(null);
+        UUID deviceCustomer = deviceHash == null ? null : store.customerOfDevice(deviceHash).orElse(null);
+        lockCustomers(sessionCustomer, deviceCustomer);
+        Instant now = store.clockTimestamp();
         if (sessionHash != null) {
             CustomerCredentialStore.SessionRow session = store.findSession(sessionHash).orElse(null);
             if (session != null && session.revokedAt() == null && now.isBefore(session.expiresAt())) {
@@ -47,7 +51,6 @@ public class CustomerSessionService {
                 }
             }
         }
-        byte[] deviceHash = CustomerTokens.sha256(deviceToken, CustomerTokens.SESSION_BYTES);
         if (deviceHash == null) {
             return OpenResult.closed();
         }
@@ -55,6 +58,7 @@ public class CustomerSessionService {
         if (grant == null) {
             return OpenResult.closed();
         }
+        now = store.clockTimestamp();
         if (grant.revokedAt() != null) {
             return revoked(grant, deviceHash, now, allowRefresh);
         }
@@ -75,10 +79,22 @@ public class CustomerSessionService {
 
     @Transactional
     public void logout(String sessionToken, String deviceToken) {
-        Instant now = clock.instant();
-        store.revokeSessionHash(CustomerTokens.sha256(sessionToken, CustomerTokens.SESSION_BYTES), now);
-        store.revokeDeviceHash(CustomerTokens.sha256(deviceToken, CustomerTokens.SESSION_BYTES), now);
-        store.event(null, null, "LOGOUT");
+        byte[] sessionHash = CustomerTokens.sha256(sessionToken, CustomerTokens.SESSION_BYTES);
+        byte[] deviceHash = CustomerTokens.sha256(deviceToken, CustomerTokens.SESSION_BYTES);
+        UUID sessionCustomer = sessionHash == null ? null : store.customerOfSession(sessionHash).orElse(null);
+        UUID deviceCustomer = deviceHash == null ? null : store.customerOfDevice(deviceHash).orElse(null);
+        lockCustomers(sessionCustomer, deviceCustomer);
+        Instant now = store.clockTimestamp();
+        if (deviceCustomer != null) {
+            store.revokeSessions(deviceCustomer, now);
+            discardAfterCommit(store.revokeChain(deviceHash, now));
+        } else if (sessionHash != null) {
+            store.revokeSessionHash(sessionHash, now);
+        }
+        if (sessionCustomer != null && deviceCustomer != null && !sessionCustomer.equals(deviceCustomer)) {
+            store.revokeSessionHash(sessionHash, now);
+        }
+        store.event(null, deviceCustomer != null ? deviceCustomer : sessionCustomer, "LOGOUT");
     }
 
     @Transactional
@@ -86,9 +102,9 @@ public class CustomerSessionService {
         if (!phones.ready()) {
             return RecoveryResult.failed();
         }
-        Instant now = clock.instant();
         byte[] ip = phones.ipHmac(remoteAddress);
-        if (store.recentFailures(ip, now.minus(properties.getRecoveryWindow())) >= properties.getRecoveryMaxFailures()) {
+        if (store.recentFailures(ip, store.clockTimestamp().minus(properties.getRecoveryWindow()))
+                >= properties.getRecoveryMaxFailures()) {
             return RecoveryResult.failed();
         }
         String compact = code == null ? "" : code.replaceAll("\\s", "");
@@ -98,11 +114,26 @@ public class CustomerSessionService {
             store.event(null, null, "RECOVERY_FAIL");
             return RecoveryResult.failed();
         }
+        UUID customerId = store.customerOfRecovery(hash).orElse(null);
+        if (customerId != null) {
+            store.lockCustomer(customerId);
+        }
+        Instant now = store.clockTimestamp();
         CustomerCredentialStore.RecoveryRow row = store.lockRecovery(hash).orElse(null);
         if (row == null || row.consumedAt() != null) {
             store.recordAttempt(ip, "FAIL");
             store.event(null, null, "RECOVERY_FAIL");
             return RecoveryResult.failed();
+        }
+        if (customerId == null || !customerId.equals(row.customerId())) {
+            store.lockCustomer(row.customerId());
+            now = store.clockTimestamp();
+            row = store.lockRecovery(hash).orElse(null);
+            if (row == null || row.consumedAt() != null) {
+                store.recordAttempt(ip, "FAIL");
+                store.event(null, null, "RECOVERY_FAIL");
+                return RecoveryResult.failed();
+            }
         }
         CardSubject subject = store.membershipFor(row.customerId()).orElse(null);
         if (subject == null || store.consumeRecovery(row.id(), now) != 1) {
@@ -110,7 +141,7 @@ public class CustomerSessionService {
             store.event(null, null, "RECOVERY_FAIL");
             return RecoveryResult.failed();
         }
-        store.revokeAll(row.customerId(), now);
+        discardAfterCommit(store.revokeAll(row.customerId(), now));
         IssuedAccess access = issuer.issue(row.customerId(), subject, now);
         store.recordAttempt(ip, "SUCCESS");
         store.event(subject.organizationId(), row.customerId(), "RECOVERY_OK");
@@ -120,16 +151,29 @@ public class CustomerSessionService {
     private OpenResult revoked(CustomerCredentialStore.DeviceGrant grant, byte[] deviceHash, Instant now, boolean allowRefresh) {
         boolean inGrace = grant.graceUntil() != null && now.isBefore(grant.graceUntil()) && grant.replacedBy() != null;
         if (inGrace) {
+            CustomerCredentialStore.DeviceGrant successor = store.lockDeviceById(grant.replacedBy()).orElse(null);
+            now = store.clockTimestamp();
+            boolean successorLive = successor != null
+                    && successor.revokedAt() == null
+                    && now.isBefore(successor.absoluteExpiresAt())
+                    && now.isBefore(successor.idleExpiresAt())
+                    && grant.graceUntil() != null
+                    && now.isBefore(grant.graceUntil());
+            if (!successorLive) {
+                grace.discard(deviceHash);
+                return OpenResult.closed();
+            }
             if (!allowRefresh) {
                 return OpenResult.continueOnDevice();
             }
-            String successor = grace.token(deviceHash, now);
-            CardSubject subject = store.eligible(grant.customerId(), grant.organizationId(), grant.membershipId()).orElse(null);
-            if (successor == null || subject == null) {
-                return successor == null ? OpenResult.continueOnDevice() : OpenResult.closed();
+            String successorToken = grace.token(deviceHash, now);
+            CardSubject subject = store.eligible(
+                    successor.customerId(), successor.organizationId(), successor.membershipId()).orElse(null);
+            if (successorToken == null || subject == null) {
+                return successorToken == null ? OpenResult.continueOnDevice() : OpenResult.closed();
             }
-            String sessionToken = insertSession(grant, subject, now);
-            return OpenResult.refreshed(subject, sessionToken, successor, grant.absoluteExpiresAt());
+            String sessionToken = insertSession(successor, subject, now);
+            return OpenResult.refreshed(subject, sessionToken, successorToken, successor.absoluteExpiresAt());
         }
         if (allowRefresh && grant.replacedBy() != null) {
             store.revokeDevice(grant.replacedBy(), now);
@@ -175,6 +219,17 @@ public class CustomerSessionService {
         return sessionToken;
     }
 
+    private void lockCustomers(UUID first, UUID second) {
+        UUID[] ids = Arrays.stream(new UUID[] {first, second})
+                .filter(id -> id != null)
+                .distinct()
+                .sorted()
+                .toArray(UUID[]::new);
+        for (UUID id : ids) {
+            store.lockCustomer(id);
+        }
+    }
+
     private void remember(byte[] oldHash, String deviceToken, Instant until) {
         grace.remember(oldHash, deviceToken, until);
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -186,6 +241,23 @@ public class CustomerSessionService {
                 if (status != TransactionSynchronization.STATUS_COMMITTED) {
                     grace.forget(oldHash, deviceToken);
                 }
+            }
+        });
+    }
+
+    private void discardAfterCommit(List<byte[]> hashes) {
+        if (hashes == null || hashes.isEmpty()) {
+            return;
+        }
+        List<byte[]> copy = new ArrayList<>(hashes);
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            copy.forEach(grace::discard);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                copy.forEach(grace::discard);
             }
         });
     }

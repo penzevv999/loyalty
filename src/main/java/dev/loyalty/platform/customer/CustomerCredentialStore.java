@@ -3,6 +3,7 @@ package dev.loyalty.platform.customer;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -142,6 +143,48 @@ public class CustomerCredentialStore {
                 .update();
     }
 
+    public Optional<UUID> customerOfSession(byte[] hash) {
+        return jdbc.sql("select customer_id from customers.customer_session where verifier_hash = :hash")
+                .param("hash", hash)
+                .query(UUID.class)
+                .optional();
+    }
+
+    public Optional<UUID> customerOfDevice(byte[] hash) {
+        return jdbc.sql("select customer_id from customers.trusted_device_grant where verifier_hash = :hash")
+                .param("hash", hash)
+                .query(UUID.class)
+                .optional();
+    }
+
+    public Optional<UUID> customerOfRecovery(byte[] hash) {
+        return jdbc.sql("select customer_id from customers.recovery_code where verifier_hash = :hash")
+                .param("hash", hash)
+                .query(UUID.class)
+                .optional();
+    }
+
+    /**
+     * Customer row is the lifecycle boundary for refresh, logout, and recovery.
+     * Callers acquire it before any credential row.
+     */
+    public void lockCustomer(UUID customerId) {
+        jdbc.sql("select id from customers.customer where id = :id for update")
+                .param("id", customerId)
+                .query(UUID.class)
+                .optional();
+    }
+
+    /**
+     * Wall clock after the caller holds its locks. {@code now()} is frozen at
+     * transaction start and stays stale while a lock wait is in progress.
+     */
+    public Instant clockTimestamp() {
+        return jdbc.sql("select clock_timestamp() as clock")
+                .query((rs, row) -> rs.getObject("clock", OffsetDateTime.class).toInstant())
+                .single();
+    }
+
     public Optional<SessionRow> findSession(byte[] hash) {
         return jdbc.sql("""
                 select id, customer_id, organization_id, membership_id, expires_at, revoked_at
@@ -168,17 +211,20 @@ public class CustomerCredentialStore {
                 for update
                 """)
                 .param("hash", hash)
-                .query((rs, row) -> new DeviceGrant(
-                        rs.getObject("id", UUID.class),
-                        rs.getObject("customer_id", UUID.class),
-                        rs.getObject("organization_id", UUID.class),
-                        rs.getObject("membership_id", UUID.class),
-                        rs.getObject("issued_at", OffsetDateTime.class).toInstant(),
-                        rs.getObject("idle_expires_at", OffsetDateTime.class).toInstant(),
-                        rs.getObject("absolute_expires_at", OffsetDateTime.class).toInstant(),
-                        instant(rs.getObject("revoked_at", OffsetDateTime.class)),
-                        rs.getObject("replaced_by", UUID.class),
-                        instant(rs.getObject("grace_until", OffsetDateTime.class))))
+                .query((rs, row) -> device(rs))
+                .optional();
+    }
+
+    public Optional<DeviceGrant> lockDeviceById(UUID id) {
+        return jdbc.sql("""
+                select id, customer_id, organization_id, membership_id, issued_at, idle_expires_at,
+                       absolute_expires_at, revoked_at, replaced_by, grace_until
+                from customers.trusted_device_grant
+                where id = :id
+                for update
+                """)
+                .param("id", id)
+                .query((rs, row) -> device(rs))
                 .optional();
     }
 
@@ -234,7 +280,7 @@ public class CustomerCredentialStore {
                 .update();
     }
 
-    public void revokeAll(UUID customerId, Instant now) {
+    public void revokeSessions(UUID customerId, Instant now) {
         jdbc.sql("""
                 update customers.customer_session
                 set revoked_at = :now
@@ -243,14 +289,48 @@ public class CustomerCredentialStore {
                 .param("now", offset(now))
                 .param("customer", customerId)
                 .update();
-        jdbc.sql("""
+    }
+
+    public List<byte[]> revokeChain(byte[] hash, Instant now) {
+        if (hash == null) {
+            return List.of();
+        }
+        return jdbc.sql("""
+                with recursive chain as (
+                    select id, replaced_by
+                    from customers.trusted_device_grant
+                    where verifier_hash = :hash
+                    union
+                    select g.id, g.replaced_by
+                    from customers.trusted_device_grant g
+                    join chain c on g.id = c.replaced_by or g.replaced_by = c.id
+                )
+                update customers.trusted_device_grant as device
+                set revoked_at = coalesce(device.revoked_at, :now), grace_until = null
+                from chain
+                where device.id = chain.id
+                  and (device.revoked_at is null or device.grace_until is not null)
+                returning device.verifier_hash
+                """)
+                .param("hash", hash)
+                .param("now", offset(now))
+                .query((rs, row) -> rs.getBytes("verifier_hash"))
+                .list();
+    }
+
+    public List<byte[]> revokeAll(UUID customerId, Instant now) {
+        revokeSessions(customerId, now);
+        return jdbc.sql("""
                 update customers.trusted_device_grant
-                set revoked_at = :now, grace_until = null
-                where customer_id = :customer and revoked_at is null
+                set revoked_at = coalesce(revoked_at, :now), grace_until = null
+                where customer_id = :customer
+                  and (revoked_at is null or grace_until is not null)
+                returning verifier_hash
                 """)
                 .param("now", offset(now))
                 .param("customer", customerId)
-                .update();
+                .query((rs, row) -> rs.getBytes("verifier_hash"))
+                .list();
     }
 
     public Optional<CardSubject> eligible(UUID customerId, UUID organizationId, UUID membershipId) {
@@ -349,6 +429,20 @@ public class CustomerCredentialStore {
                 .param("customer", customerId)
                 .param("action", action)
                 .update();
+    }
+
+    private static DeviceGrant device(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new DeviceGrant(
+                rs.getObject("id", UUID.class),
+                rs.getObject("customer_id", UUID.class),
+                rs.getObject("organization_id", UUID.class),
+                rs.getObject("membership_id", UUID.class),
+                rs.getObject("issued_at", OffsetDateTime.class).toInstant(),
+                rs.getObject("idle_expires_at", OffsetDateTime.class).toInstant(),
+                rs.getObject("absolute_expires_at", OffsetDateTime.class).toInstant(),
+                instant(rs.getObject("revoked_at", OffsetDateTime.class)),
+                rs.getObject("replaced_by", UUID.class),
+                instant(rs.getObject("grace_until", OffsetDateTime.class)));
     }
 
     private static OffsetDateTime offset(Instant instant) {

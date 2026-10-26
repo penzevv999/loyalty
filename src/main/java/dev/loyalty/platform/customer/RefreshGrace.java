@@ -19,6 +19,12 @@ public class RefreshGrace {
         tokens.remove(hex(oldHash), new Held(token, Instant.EPOCH));
     }
 
+    public void discard(byte[] hash) {
+        if (hash != null) {
+            tokens.remove(hex(hash));
+        }
+    }
+
     public String token(byte[] oldHash, Instant now) {
         String key = hex(oldHash);
         Held held = tokens.get(key);
