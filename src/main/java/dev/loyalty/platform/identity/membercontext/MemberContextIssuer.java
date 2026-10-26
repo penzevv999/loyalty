@@ -85,6 +85,13 @@ public final class MemberContextIssuer {
         }
     }
 
+    /**
+     * Authoritative checkpoint for one short transaction. Re-reads the live session, the context row,
+     * staff, BARISTA role, location assignment, organization, location, membership, customer, and credential.
+     * After the last row lock, expiry is read again with {@code clock_timestamp()}.
+     * A logout or revoke that commits after this method returns is outside the check (Policy A).
+     * This method does not call a loyalty command.
+     */
     public void requireUsable(ContextUse use) {
         requireOwnTransaction();
         try {
@@ -249,6 +256,7 @@ public final class MemberContextIssuer {
                 where token_sha256 = :digest
                   and revoked_at is null
                   and expires_at > clock_timestamp()
+                for share
                 """)
                 .param("digest", digest)
                 .query((rs, row) -> new ContextRow(
@@ -269,12 +277,15 @@ public final class MemberContextIssuer {
                 || !context.staffUserId().equals(session.staffUserId())) {
             throw new MemberContextDenied();
         }
+        requireEligible(
+                context.organizationId(), context.locationId(), context.membershipId(), session.staffUserId());
         CredentialRow credential = lockCredential(context.credentialId());
         if (!credential.active() || credential.epoch() != context.credentialEpoch()
                 || !credential.organizationId().equals(context.organizationId())
                 || !credential.membershipId().equals(context.membershipId())) {
             throw new MemberContextDenied();
         }
+        requireCurrentExpiry(session.sessionId(), context.id());
     }
 
     private long rotateLocked(UUID credentialId) {
@@ -302,7 +313,7 @@ public final class MemberContextIssuer {
                 where id = :id
                   and revoked_at is null
                   and expires_at > clock_timestamp()
-                for update
+                for no key update
                 """)
                 .param("id", principal.sessionId())
                 .query((rs, row) -> new LockedSession(
@@ -316,57 +327,98 @@ public final class MemberContextIssuer {
         return session;
     }
 
+    private void requireCurrentExpiry(UUID sessionId, UUID contextId) {
+        Boolean current = jdbc.sql("""
+                select s.expires_at > clock_timestamp()
+                   and c.expires_at > clock_timestamp()
+                from identity.staff_session s
+                cross join identity.member_context c
+                where s.id = :sessionId
+                  and c.id = :contextId
+                  and s.revoked_at is null
+                  and c.revoked_at is null
+                """)
+                .param("sessionId", sessionId)
+                .param("contextId", contextId)
+                .query(Boolean.class)
+                .optional()
+                .orElse(false);
+        if (!current) {
+            throw new MemberContextDenied();
+        }
+    }
+
     private void requireEligible(UUID organizationId, UUID locationId, UUID membershipId, UUID staffUserId) {
         if (organizationId == null || locationId == null || membershipId == null || staffUserId == null) {
             throw new MemberContextDenied();
         }
-        if (!exists("""
+        if (share("""
                 select id from organizations.organization
                 where id = :organizationId and approval_status = 'APPROVED'
-                """, "organizationId", organizationId)) {
+                for share
+                """, organizationId, null, null, null).isEmpty()) {
             throw new MemberContextDenied();
         }
-        if (!exists("""
+        if (share("""
                 select id from organizations.location
                 where organization_id = :organizationId and id = :locationId and lifecycle_status = 'ACTIVE'
-                """, organizationId, locationId)) {
+                for share
+                """, organizationId, locationId, null, null).isEmpty()) {
             throw new MemberContextDenied();
         }
-        UUID customerId = jdbc.sql("""
+        UUID customerId = share("""
                 select customer_id from customers.membership
                 where organization_id = :organizationId and id = :membershipId and state = 'ACTIVE'
-                """)
-                .param("organizationId", organizationId)
-                .param("membershipId", membershipId)
-                .query(UUID.class)
-                .optional()
-                .orElseThrow(MemberContextDenied::new);
-        if (!exists("""
+                for share
+                """, organizationId, null, membershipId, null).orElseThrow(MemberContextDenied::new);
+        if (share("""
                 select id from customers.customer
                 where id = :customerId and status = 'ACTIVE'
-                """, "customerId", customerId)) {
+                for share
+                """, null, null, null, customerId).isEmpty()) {
             throw new MemberContextDenied();
         }
-        if (!exists("""
+        if (share("""
                 select id from identity.staff_user
                 where id = :staffUserId and status = 'ACTIVE'
-                """, "staffUserId", staffUserId)) {
+                for share
+                """, null, null, staffUserId, null).isEmpty()) {
             throw new MemberContextDenied();
         }
-        if (!exists("""
-                select organization_id from organizations.staff_role
+        if (share("""
+                select staff_user_id from organizations.staff_role
                 where organization_id = :organizationId and staff_user_id = :staffUserId
                   and role = 'BARISTA' and status = 'ACTIVE'
-                """, organizationId, staffUserId)) {
+                for share
+                """, organizationId, null, staffUserId, null).isEmpty()) {
             throw new MemberContextDenied();
         }
-        if (!exists("""
-                select organization_id from organizations.location_assignment
+        if (share("""
+                select staff_user_id from organizations.location_assignment
                 where organization_id = :organizationId and staff_user_id = :staffUserId
                   and location_id = :locationId and role = 'BARISTA' and status = 'ACTIVE'
-                """, organizationId, locationId, staffUserId)) {
+                for share
+                """, organizationId, locationId, staffUserId, null).isEmpty()) {
             throw new MemberContextDenied();
         }
+    }
+
+    private Optional<UUID> share(
+            String sql, UUID organizationId, UUID locationId, UUID staffOrMembershipId, UUID customerId) {
+        var query = jdbc.sql(sql);
+        if (organizationId != null) {
+            query = query.param("organizationId", organizationId);
+        }
+        if (locationId != null) {
+            query = query.param("locationId", locationId);
+        }
+        if (staffOrMembershipId != null) {
+            query = query.param("membershipId", staffOrMembershipId).param("staffUserId", staffOrMembershipId);
+        }
+        if (customerId != null) {
+            query = query.param("customerId", customerId);
+        }
+        return query.query(UUID.class).optional();
     }
 
     private CredentialRow lockCredential(UUID credentialId) {
@@ -467,30 +519,6 @@ public final class MemberContextIssuer {
                 .query((rs, row) -> rs.getObject("expires_at", OffsetDateTime.class))
                 .single();
         return new IssuedMemberContext(contextId, token, expiresAt.toInstant(), credential.epoch());
-    }
-
-    private boolean exists(String sql, String name, UUID value) {
-        return jdbc.sql(sql).param(name, value).query(UUID.class).optional().isPresent();
-    }
-
-    private boolean exists(String sql, UUID organizationId, UUID second) {
-        return jdbc.sql(sql)
-                .param("organizationId", organizationId)
-                .param("locationId", second)
-                .param("staffUserId", second)
-                .query(UUID.class)
-                .optional()
-                .isPresent();
-    }
-
-    private boolean exists(String sql, UUID organizationId, UUID locationId, UUID staffUserId) {
-        return jdbc.sql(sql)
-                .param("organizationId", organizationId)
-                .param("locationId", locationId)
-                .param("staffUserId", staffUserId)
-                .query(UUID.class)
-                .optional()
-                .isPresent();
     }
 
     private static void requirePolicy(SecurityTtlPolicy ttl) {
