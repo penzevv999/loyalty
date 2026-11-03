@@ -409,7 +409,19 @@ class StaffBrowserIT {
                 "select count(*) from customers.customer_qr_presentation where token_hash = ? and consumed_at is null",
                 Integer.class, dev.loyalty.platform.customerqr.QrPayload.parse(blocked).orElseThrow().hash())).isEqualTo(1);
 
-        mvc.perform(get("/staff/workspace").cookie(session)).andExpect(status().isOk());
+        MvcResult stale = mvc.perform(get("/staff/workspace").cookie(session))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Прежняя точка недоступна")))
+                .andReturn();
+        assertThat(jdbc.queryForObject(
+                "select selected_location_id from identity.staff_browser_session where staff_user_id = ?",
+                UUID.class, shop.staffId())).isEqualTo(second);
+        assertThat(scan(session, scanner, blocked, shop.locationId())).contains("LOCATION_REQUIRED");
+        mvc.perform(post("/staff/workspace/location")
+                        .cookie(session)
+                        .param("locationId", shop.locationId().toString())
+                        .with(csrf(stale)))
+                .andExpect(status().isFound());
         assertThat(jdbc.queryForObject(
                 "select selected_location_id from identity.staff_browser_session where staff_user_id = ?",
                 UUID.class, shop.staffId())).isEqualTo(shop.locationId());
@@ -425,9 +437,22 @@ class StaffBrowserIT {
                 where staff_user_id = ? and location_id = ?
                 """, shop.staffId(), shop.locationId());
         assertThat(scan(session, scanner, next, shop.locationId())).contains("LOCATION_REQUIRED");
+        mvc.perform(get("/staff/workspace").cookie(session)).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject(
+                "select selected_location_id from identity.staff_browser_session where staff_user_id = ?",
+                UUID.class, shop.staffId())).isEqualTo(shop.locationId());
         assertThat(jdbc.queryForObject(
                 "select count(*) from customers.customer_qr_presentation where token_hash = ? and consumed_at is null",
                 Integer.class, dev.loyalty.platform.customerqr.QrPayload.parse(next).orElseThrow().hash())).isEqualTo(1);
+        jdbc.update("""
+                update organizations.organization set approval_status = 'SUSPENDED', updated_at = clock_timestamp()
+                where id = ?
+                """, shop.organizationId());
+        mvc.perform(get("/staff/workspace").cookie(session).accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isUnauthorized());
+        assertThat(jdbc.queryForObject(
+                "select selected_location_id from identity.staff_browser_session where staff_user_id = ?",
+                UUID.class, shop.staffId())).isEqualTo(shop.locationId());
         assertThat(seed.effects()).isEqualTo(before);
     }
 
@@ -741,6 +766,136 @@ class StaffBrowserIT {
     }
 
     @Test
+    void acceptWaitsForTheStaffUserBeforeWritingTheRole() throws Exception {
+        WebCardSeed.Shop home = preparedShop("Северная чашка");
+        WebCardSeed.Shop other = preparedShop("Другая чашка");
+        String inviteToken = invite(other, other.staffId(), other.locationId());
+        String bearer = bearer(home);
+        try (java.sql.Connection connection = jdbc.getDataSource().getConnection()) {
+            connection.setAutoCommit(false);
+            lockStaffUser(connection, home.staffId());
+            java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+            try {
+                java.util.concurrent.Future<MvcResult> pending = executor.submit(() -> accept(bearer, inviteToken));
+                waitForStaffUser();
+                assertThat(activeRoles(other.organizationId(), home.staffId())).isZero();
+                assertThat(invitationStatus(inviteToken)).isEqualTo("PENDING");
+                connection.rollback();
+                MvcResult accepted = pending.get(15, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(accepted.getResponse().getStatus()).isEqualTo(200);
+                assertThat(accepted.getResponse().getContentAsString()).doesNotContain("deadlock");
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+        assertThat(activeRoles(other.organizationId(), home.staffId())).isEqualTo(1);
+        assertThat(activeAssignments(other.organizationId(), home.staffId())).isEqualTo(1);
+        assertThat(invitationStatus(inviteToken)).isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    void invitationCommittedBeforeResetKeepsThePassword() throws Exception {
+        WebCardSeed.Shop home = preparedShop("Северная чашка");
+        WebCardSeed.Shop other = preparedShop("Другая чашка");
+        Cookie session = sessionAfter(loginPage(), username(home), PASSWORD);
+        GrantedAdmin admin = adminOf(home);
+        String inviteToken = invite(other, other.staffId(), other.locationId());
+        String hash = hashOf(home.staffId());
+        MvcResult denied = reset(new GrantedAdmin(admin.token(), null), home, home.staffId(), "grant-still-required");
+        assertThat(denied.getResponse().getStatus()).isEqualTo(403);
+        assertThat(denied.getResponse().getContentAsString()).contains("MFA_REQUIRED");
+        assertThat(hashOf(home.staffId())).isEqualTo(hash);
+        try (java.sql.Connection connection = jdbc.getDataSource().getConnection()) {
+            connection.setAutoCommit(false);
+            lockStaffUser(connection, home.staffId());
+            java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+            try {
+                java.util.concurrent.Future<MvcResult> pending = executor.submit(
+                        () -> reset(admin, home, home.staffId(), "shared-after-invite"));
+                waitForStaffUser();
+                try (java.sql.PreparedStatement role = connection.prepareStatement("""
+                        insert into organizations.staff_role (organization_id, staff_user_id, role, status)
+                        values (?, ?, 'BARISTA', 'ACTIVE')
+                        """)) {
+                    role.setObject(1, other.organizationId());
+                    role.setObject(2, home.staffId());
+                    assertThat(role.executeUpdate()).isEqualTo(1);
+                }
+                try (java.sql.PreparedStatement assignment = connection.prepareStatement("""
+                        insert into organizations.location_assignment
+                            (organization_id, staff_user_id, location_id, role, status)
+                        values (?, ?, ?, 'BARISTA', 'ACTIVE')
+                        """)) {
+                    assignment.setObject(1, other.organizationId());
+                    assignment.setObject(2, home.staffId());
+                    assignment.setObject(3, other.locationId());
+                    assertThat(assignment.executeUpdate()).isEqualTo(1);
+                }
+                try (java.sql.PreparedStatement invitation = connection.prepareStatement("""
+                        update organizations.invitation
+                        set status = 'ACCEPTED', accepted_by_user_id = ?, accepted_at = clock_timestamp()
+                        where token_sha256 = ? and status = 'PENDING'
+                        """)) {
+                    invitation.setObject(1, home.staffId());
+                    invitation.setBytes(2, OpaqueTokens.sha256(inviteToken).orElseThrow());
+                    assertThat(invitation.executeUpdate()).isEqualTo(1);
+                }
+                connection.commit();
+                MvcResult result = pending.get(15, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(result.getResponse().getStatus()).isEqualTo(403);
+                assertThat(result.getResponse().getContentAsString()).contains("ACCESS_DENIED").doesNotContain("SERVICE_UNAVAILABLE");
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+        assertThat(hashOf(home.staffId())).isEqualTo(hash);
+        assertThat(liveSessions(home.staffId())).isEqualTo(1);
+        assertThat(invitationStatus(inviteToken)).isEqualTo("ACCEPTED");
+        mvc.perform(get("/staff/workspace").cookie(session)).andExpect(status().isOk());
+    }
+
+    @Test
+    void resetCommitsBeforeTheWaitingInvitation() throws Exception {
+        WebCardSeed.Shop home = preparedShop("Северная чашка");
+        WebCardSeed.Shop other = preparedShop("Другая чашка");
+        GrantedAdmin admin = adminOf(home);
+        String inviteToken = invite(other, other.staffId(), other.locationId());
+        String bearer = bearer(home);
+        String hash = hashOf(home.staffId());
+        try (java.sql.Connection connection = jdbc.getDataSource().getConnection()) {
+            connection.setAutoCommit(false);
+            try (java.sql.PreparedStatement locked = connection.prepareStatement("""
+                    select id from organizations.location where id = ? for update
+                    """)) {
+                locked.setObject(1, other.locationId());
+                try (java.sql.ResultSet rows = locked.executeQuery()) {
+                    assertThat(rows.next()).isTrue();
+                }
+            }
+            java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+            try {
+                java.util.concurrent.Future<MvcResult> pending = executor.submit(() -> accept(bearer, inviteToken));
+                waitForLocation();
+                assertThat(activeRoles(other.organizationId(), home.staffId())).isZero();
+                assertThat(invitationStatus(inviteToken)).isEqualTo("PENDING");
+                MvcResult reset = reset(admin, home, home.staffId(), "reset-before-invite");
+                assertThat(reset.getResponse().getStatus()).isEqualTo(204);
+                connection.commit();
+                MvcResult accepted = pending.get(15, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(accepted.getResponse().getStatus()).isEqualTo(200);
+                assertThat(accepted.getResponse().getContentAsString()).doesNotContain("deadlock").doesNotContain("SERVICE_UNAVAILABLE");
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+        assertThat(hashOf(home.staffId())).isNotEqualTo(hash).startsWith("{bcrypt-sha256-v1}").doesNotContain("reset-before-invite");
+        assertThat(liveSessions(home.staffId())).isZero();
+        assertThat(activeRoles(other.organizationId(), home.staffId())).isEqualTo(1);
+        assertThat(activeAssignments(other.organizationId(), home.staffId())).isEqualTo(1);
+        assertThat(invitationStatus(inviteToken)).isEqualTo("ACCEPTED");
+    }
+
+    @Test
     void organizationAdminCanReplaceAPasswordWithoutReturningIt() throws Exception {
         WebCardSeed.Shop shop = preparedShop("Северная чашка");
         Cookie session = sessionAfter(loginPage(), username(shop), PASSWORD);
@@ -876,12 +1031,94 @@ class StaffBrowserIT {
                 UUID.class, staffUserId)).isNotNull();
     }
 
+    private String invite(WebCardSeed.Shop shop, UUID inviter, UUID locationId) {
+        String token = OpaqueTokens.generate();
+        jdbc.update("""
+                insert into organizations.invitation
+                    (organization_id, inviter_user_id, token_sha256, role, location_id, created_at, expires_at)
+                values (?, ?, ?, 'BARISTA', ?, now(), now() + interval '1 hour')
+                """, shop.organizationId(), inviter, OpaqueTokens.sha256(token).orElseThrow(), locationId);
+        return token;
+    }
+
+    private String bearer(WebCardSeed.Shop shop) throws Exception {
+        return mvc.perform(post("/v1/staff/sessions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"" + username(shop) + "\",\"password\":\"" + PASSWORD + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()
+                .replaceAll(".*\"accessToken\":\"([^\"]+)\".*", "$1");
+    }
+
+    private MvcResult accept(String bearer, String inviteToken) throws Exception {
+        return mvc.perform(post("/v1/invitations/accept")
+                        .header("Authorization", "Bearer " + bearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"inviteToken\":\"" + inviteToken + "\"}"))
+                .andReturn();
+    }
+
+    private String invitationStatus(String inviteToken) {
+        return jdbc.queryForObject(
+                "select status from organizations.invitation where token_sha256 = ?",
+                String.class, OpaqueTokens.sha256(inviteToken).orElseThrow());
+    }
+
+    private int activeRoles(UUID organizationId, UUID staffUserId) {
+        return jdbc.queryForObject("""
+                select count(*) from organizations.staff_role
+                where organization_id = ? and staff_user_id = ? and status = 'ACTIVE'
+                """, Integer.class, organizationId, staffUserId);
+    }
+
+    private int activeAssignments(UUID organizationId, UUID staffUserId) {
+        return jdbc.queryForObject("""
+                select count(*) from organizations.location_assignment
+                where organization_id = ? and staff_user_id = ? and status = 'ACTIVE'
+                """, Integer.class, organizationId, staffUserId);
+    }
+
+    private static void lockStaffUser(java.sql.Connection connection, UUID staffUserId) throws Exception {
+        try (java.sql.PreparedStatement locked = connection.prepareStatement(
+                "select id from identity.staff_user where id = ? for update")) {
+            locked.setObject(1, staffUserId);
+            try (java.sql.ResultSet rows = locked.executeQuery()) {
+                assertThat(rows.next()).isTrue();
+            }
+        }
+    }
+
+    private void waitForStaffUser() throws InterruptedException {
+        long deadline = System.nanoTime() + java.time.Duration.ofSeconds(15).toNanos();
+        while (System.nanoTime() < deadline && staffUserWaiters() == 0) {
+            Thread.sleep(50);
+        }
+        assertThat(staffUserWaiters()).isPositive();
+    }
+
+    private void waitForLocation() throws InterruptedException {
+        long deadline = System.nanoTime() + java.time.Duration.ofSeconds(15).toNanos();
+        while (System.nanoTime() < deadline && locationWaiters() == 0) {
+            Thread.sleep(50);
+        }
+        assertThat(locationWaiters()).isPositive();
+    }
+
     private int staffUserWaiters() {
         return jdbc.queryForObject("""
                 select count(*)
                 from pg_locks l
                 join pg_stat_activity a on a.pid = l.pid
                 where not l.granted and a.query like '%identity.staff_user%'
+                """, Integer.class);
+    }
+
+    private int locationWaiters() {
+        return jdbc.queryForObject("""
+                select count(*)
+                from pg_locks l
+                join pg_stat_activity a on a.pid = l.pid
+                where not l.granted and a.query like '%organizations.location%'
                 """, Integer.class);
     }
 

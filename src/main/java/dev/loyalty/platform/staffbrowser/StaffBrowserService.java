@@ -96,23 +96,32 @@ public class StaffBrowserService {
         return transactions.execute(status -> refresh(principal, token));
     }
 
+    /**
+     * Builds the workplace. A single location is stored only when this session has never chosen one.
+     * A saved location that is no longer allowed stays stored until the barista posts a new choice.
+     * This request does not replace that choice with another location.
+     */
     @Transactional
     public WorkspaceView workspace(StaffPrincipal principal) {
         List<Place> places = places(principal.staffUserId());
         Selection selection = selection(principal.sessionId());
         Place selected = selectedPlace(places, selection.locationId());
-        if (places.size() == 1 && (selected == null || !places.get(0).locationId().equals(selected.locationId()))) {
+        boolean invalidated = selection.locationId() != null && selected == null;
+        if (selection.locationId() == null && places.size() == 1) {
             selected = places.get(0);
             saveSelection(principal.sessionId(), selected.locationId());
-        } else if (selected == null && selection.locationId() != null) {
-            saveSelection(principal.sessionId(), null);
         }
         String organizationName;
         String locationLabel;
-        boolean choose = places.size() > 1 && selected == null;
+        boolean choose = selected == null && !places.isEmpty() && (invalidated || places.size() > 1);
         if (selected != null) {
             organizationName = selected.organizationName();
             locationLabel = selected.locationName();
+        } else if (invalidated) {
+            organizationName = places.isEmpty()
+                    ? properties.getUi().getWorkspaceTitle()
+                    : places.get(0).organizationName();
+            locationLabel = properties.getUi().getSelectionInvalid();
         } else if (places.isEmpty()) {
             organizationName = properties.getUi().getWorkspaceTitle();
             locationLabel = "";

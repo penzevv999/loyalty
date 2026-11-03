@@ -345,6 +345,10 @@ public class OrganizationService implements RoleReader, LocationStatusReader {
                 throw DomainFailure.of(409, "STATE_CONFLICT", "Location is not assignable");
             }
         }
+        // The acceptor is the role subject, granted_by, and accepted_by. One row covers every
+        // staff-user foreign key written below. It is taken before staff_role so password reset,
+        // which locks the user and then the role, cannot deadlock with this transaction.
+        lockStaffUser(live.staffUserId());
         jdbc.sql("""
                 insert into organizations.staff_role
                     (organization_id, staff_user_id, role, status, granted_by_user_id)
@@ -547,7 +551,8 @@ public class OrganizationService implements RoleReader, LocationStatusReader {
      * browser rows untouched. The organization row is locked first, then {@code identity.staff_user}
      * {@code FOR UPDATE}, then that user's role, assignment, and platform-role rows in key order.
      * A concurrent role insert also references the user row, so it cannot commit between this check
-     * and the hash update. This does not lock every organization the user might later join.
+     * and the hash update. Invitation acceptance takes the same user lock before it writes
+     * {@code staff_role}. This does not lock every organization the user might later join.
      *
      * <p>Requires the organization admin grant. Does not create a role, does not accept a phone as
      * proof, and does not return the password. When the reset is allowed, live sessions of that
@@ -738,6 +743,16 @@ public class OrganizationService implements RoleReader, LocationStatusReader {
     private void requireApproved(UUID organizationId) {
         if (!"APPROVED".equals(readOrganization(organizationId).approvalStatus())) {
             throw DomainFailure.of(403, "ORGANIZATION_NOT_APPROVED", "Organization is not approved");
+        }
+    }
+
+    private void lockStaffUser(UUID staffUserId) {
+        if (jdbc.sql("select id from identity.staff_user where id = :id for update")
+                .param("id", staffUserId)
+                .query(UUID.class)
+                .optional()
+                .isEmpty()) {
+            throw DomainFailure.of(401, "UNAUTHENTICATED", "Authentication is required");
         }
     }
 

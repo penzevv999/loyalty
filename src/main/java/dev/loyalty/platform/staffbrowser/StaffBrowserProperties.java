@@ -59,6 +59,7 @@ public class StaffBrowserProperties {
         private String chooseSubmit = "Работать здесь";
         private String noLocation = "Нет доступной точки. Сканер закрыт, пока администратор не назначит точку.";
         private String locationDenied = "Эта точка недоступна.";
+        private String selectionInvalid = "Прежняя точка недоступна. Выберите точку снова.";
         private String scan = "Сканировать карту";
         private String logout = "Выйти";
         private String sessionStatus = "Смена активна ещё {minutes} мин";
@@ -91,6 +92,8 @@ public class StaffBrowserProperties {
         public void setNoLocation(String noLocation) { this.noLocation = noLocation; }
         public String getLocationDenied() { return locationDenied; }
         public void setLocationDenied(String locationDenied) { this.locationDenied = locationDenied; }
+        public String getSelectionInvalid() { return selectionInvalid; }
+        public void setSelectionInvalid(String selectionInvalid) { this.selectionInvalid = selectionInvalid; }
         public String getScan() { return scan; }
         public void setScan(String scan) { this.scan = scan; }
         public String getLogout() { return logout; }
