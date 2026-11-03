@@ -30,7 +30,8 @@ public class JdbcAuditWriter implements AuditWriter {
             "ROLE_GRANTED",
             "ROLE_REVOKED",
             "ASSIGNMENT_ADDED",
-            "ASSIGNMENT_DEACTIVATED"
+            "ASSIGNMENT_DEACTIVATED",
+            "STAFF_PASSWORD_RESET"
     );
 
     static final Set<String> TARGETS = Set.of(

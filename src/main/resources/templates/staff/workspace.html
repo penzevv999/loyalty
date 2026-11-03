@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="csrf-token" th:content="${csrf.token}">
+    <title th:text="${ui.workspaceTitle}">Смена</title>
+    <style>
+        :root { color-scheme: light; }
+        * { box-sizing: border-box; }
+        html, body { margin: 0; max-width: 100%; }
+        body {
+            min-height: 100vh;
+            overflow-x: hidden;
+            background: #F0EDE6;
+            color: #292622;
+            font: 16px/1.45 "Avenir Next", "Segoe UI", sans-serif;
+        }
+        main {
+            width: min(720px, calc(100% - 24px));
+            margin: 16px auto 32px;
+            padding: 20px;
+            background: #FBF9F5;
+            border: 1px solid #E4DED3;
+            border-radius: 24px;
+        }
+        h1 { margin: 0; font-size: 1.8rem; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+        p { overflow-wrap: anywhere; }
+        .role { margin: 8px 0 0; font-weight: 650; }
+        .choice { display: block; margin-top: 12px; }
+        .choice input { margin-right: 8px; }
+        a.action, button {
+            display: block;
+            width: 100%;
+            min-height: 48px;
+            margin-top: 16px;
+            padding: 12px 16px;
+            border: 0;
+            border-radius: 999px;
+            background: #272622;
+            color: #FBF9F5;
+            font: inherit;
+            text-align: center;
+            text-decoration: none;
+        }
+        button.quiet { background: transparent; color: #292622; border: 1px solid #E4DED3; }
+        .notice { font-weight: 650; }
+    </style>
+</head>
+<body>
+<main>
+    <h1 th:text="${workspace.organizationName}">Кофейня</h1>
+    <p class="role" th:text="${workspace.roleLabel}">Бариста</p>
+    <p th:text="${workspace.sessionStatus}">Смена активна</p>
+    <p class="notice" th:if="${failure != null}" th:text="${failure}">Эта точка недоступна.</p>
+    <p class="notice" th:if="${workspace.noLocation}" th:text="${ui.noLocation}">Нет доступной точки.</p>
+    <p th:unless="${workspace.noLocation}" th:text="${ui.locationLabel + ': ' + workspace.locationLabel}">Точка</p>
+    <form th:if="${workspace.chooseLocation}" method="post" action="/staff/workspace/location">
+        <input type="hidden" th:name="${csrf.parameterName}" th:value="${csrf.token}">
+        <label class="choice" th:each="place : ${workspace.places}">
+            <input type="radio" name="locationId" required
+                   th:value="${place.locationId}"
+                   th:checked="${place.locationId == workspace.selectedLocationId}">
+            <span th:text="${place.organizationName + ' · ' + place.locationName}">Точка</span>
+        </label>
+        <button type="submit" th:text="${ui.chooseSubmit}">Работать здесь</button>
+    </form>
+    <a class="action" th:if="${workspace.scanEnabled}" href="/staff/qr" th:text="${ui.scan}">Сканировать карту</a>
+    <form method="post" action="/staff/logout">
+        <input type="hidden" th:name="${csrf.parameterName}" th:value="${csrf.token}">
+        <button class="quiet" type="submit" th:text="${ui.logout}">Выйти</button>
+    </form>
+</main>
+</body>
+</html>

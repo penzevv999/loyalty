@@ -12,10 +12,12 @@ import dev.loyalty.platform.identity.application.AdminAuthorization;
 import dev.loyalty.platform.identity.application.StaffPrincipal;
 import dev.loyalty.platform.identity.application.StaffPrincipalResolver;
 import dev.loyalty.platform.identity.domain.OpaqueTokens;
+import dev.loyalty.platform.identity.domain.StaffCredentials;
 import dev.loyalty.platform.infrastructure.audit.AuditWriter;
 import dev.loyalty.platform.organizations.domain.OrganizationRules;
 import dev.loyalty.platform.shared.DomainFailure;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,6 +28,7 @@ public class OrganizationService implements RoleReader, LocationStatusReader {
     private final AuditWriter audit;
     private final StaffPrincipalResolver sessions;
     private final AdminAuthorization authorization;
+    private final PasswordEncoder passwordEncoder;
     private final Clock clock;
 
     public OrganizationService(
@@ -33,11 +36,13 @@ public class OrganizationService implements RoleReader, LocationStatusReader {
             AuditWriter audit,
             StaffPrincipalResolver sessions,
             AdminAuthorization authorization,
+            PasswordEncoder passwordEncoder,
             Clock clock) {
         this.jdbc = jdbc;
         this.audit = audit;
         this.sessions = sessions;
         this.authorization = authorization;
+        this.passwordEncoder = passwordEncoder;
         this.clock = clock;
     }
 
@@ -531,6 +536,59 @@ public class OrganizationService implements RoleReader, LocationStatusReader {
                 .param("locationId", locationId)
                 .update();
         audit.append(organizationId, live.staffUserId(), "ASSIGNMENT_DEACTIVATED", "LOCATION_ASSIGNMENT", locationId, UUID.randomUUID(), staffUserId);
+    }
+
+    /**
+     * Replaces the password of a staff account that already has an active role in this organization.
+     * Requires the organization admin grant. Does not create a role, does not accept a phone as proof,
+     * and does not return the password. Live sessions of that account are revoked in the same transaction.
+     */
+    @Transactional
+    public void replacePassword(
+            StaffPrincipal principal,
+            UUID organizationId,
+            UUID staffUserId,
+            String password,
+            String grantToken) {
+        StaffPrincipal live = requireOrgAdmin(principal, organizationId, grantToken);
+        StaffCredentials.requireNewPassword(password);
+        Optional<UUID> account = jdbc.sql("""
+                select id from identity.staff_user where id = :id for update
+                """)
+                .param("id", staffUserId)
+                .query(UUID.class)
+                .optional();
+        if (account.isEmpty() || !hasActiveRole(organizationId, staffUserId)) {
+            throw DomainFailure.of(404, "NOT_FOUND", "Resource was not found");
+        }
+        jdbc.sql("""
+                update identity.staff_user
+                set password_hash = :passwordHash,
+                    password_changed_at = clock_timestamp(),
+                    failed_login_count = 0,
+                    locked_until = null,
+                    updated_at = clock_timestamp()
+                where id = :id
+                """)
+                .param("passwordHash", passwordEncoder.encode(password))
+                .param("id", staffUserId)
+                .update();
+        jdbc.sql("""
+                update identity.admin_grant
+                set revoked_at = coalesce(revoked_at, clock_timestamp())
+                where revoked_at is null
+                  and staff_session_id in (select id from identity.staff_session where staff_user_id = :id)
+                """)
+                .param("id", staffUserId)
+                .update();
+        jdbc.sql("""
+                update identity.staff_session
+                set revoked_at = coalesce(revoked_at, clock_timestamp())
+                where staff_user_id = :id and revoked_at is null
+                """)
+                .param("id", staffUserId)
+                .update();
+        audit.append(organizationId, live.staffUserId(), "STAFF_PASSWORD_RESET", "STAFF_USER", staffUserId, UUID.randomUUID());
     }
 
     @Override

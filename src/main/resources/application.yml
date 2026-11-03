@@ -134,11 +134,34 @@ loyalty:
       accessibility:
         stamp-progress: "Прогресс покупок"
   staff:
+    browser:
+      enabled: false
+      cookie-secure: true
+      idle-timeout: PT30M
+      ui:
+        title: "Вход бариста"
+        lead: "Войдите, чтобы открыть смену и сканер карт."
+        username: "Имя пользователя"
+        password: "Пароль"
+        submit: "Войти"
+        failure: "Не удалось войти. Проверьте данные или попробуйте позже."
+        workspace-title: "Смена"
+        role: "Бариста"
+        location-label: "Точка"
+        choose-location: "Выберите точку"
+        choose-submit: "Работать здесь"
+        no-location: "Нет доступной точки. Сканер закрыт, пока администратор не назначит точку."
+        location-denied: "Эта точка недоступна."
+        scan: "Сканировать карту"
+        logout: "Выйти"
+        session-status: "Смена активна ещё {minutes} мин"
+        session-ended: "Сессия закончилась. Войдите снова."
+        several-organizations: "Выберите точку"
     qr-scan:
       enabled: false
       ui:
         title: "Сканер"
-        lead: "Страница открывается только с действующей StaffSession. В браузере отдельного входа сотрудника пока нет."
+        lead: "Считайте QR-код карты на выбранной точке."
         location-label: "Точка"
         start-camera: "Включить камеру"
         stop-camera: "Остановить камеру"
@@ -155,6 +178,9 @@ loyalty:
         camera-unavailable: "Камера недоступна. Можно ввести код со сканера."
         membership-label: "Участие"
         organization-label: "Кофейня"
+        logout: "Выйти"
+        back: "К смене"
+        session-ended: "Сессия закончилась. Войдите снова."
 
 management:
   endpoints:

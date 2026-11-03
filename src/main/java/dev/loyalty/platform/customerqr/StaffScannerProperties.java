@@ -32,7 +32,7 @@ public class StaffScannerProperties {
     public static class Ui {
 
         private String title = "Сканер";
-        private String lead = "Страница открывается только с действующей StaffSession. В браузере отдельного входа сотрудника пока нет.";
+        private String lead = "Считайте QR-код карты на выбранной точке.";
         private String startCamera = "Включить камеру";
         private String stopCamera = "Остановить камеру";
         private String locationLabel = "Точка";
@@ -49,6 +49,9 @@ public class StaffScannerProperties {
         private String cameraUnavailable = "Камера недоступна. Можно ввести код со сканера.";
         private String membershipLabel = "Участие";
         private String organizationLabel = "Кофейня";
+        private String logout = "Выйти";
+        private String back = "К смене";
+        private String sessionEnded = "Сессия закончилась. Войдите снова.";
 
         public String getTitle() { return title; }
         public void setTitle(String title) { this.title = title; }
@@ -86,5 +89,11 @@ public class StaffScannerProperties {
         public void setMembershipLabel(String membershipLabel) { this.membershipLabel = membershipLabel; }
         public String getOrganizationLabel() { return organizationLabel; }
         public void setOrganizationLabel(String organizationLabel) { this.organizationLabel = organizationLabel; }
+        public String getLogout() { return logout; }
+        public void setLogout(String logout) { this.logout = logout; }
+        public String getBack() { return back; }
+        public void setBack(String back) { this.back = back; }
+        public String getSessionEnded() { return sessionEnded; }
+        public void setSessionEnded(String sessionEnded) { this.sessionEnded = sessionEnded; }
     }
 }

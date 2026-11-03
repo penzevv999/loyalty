@@ -44,7 +44,7 @@ public class TraceAndSecurityHeaderFilter extends OncePerRequestFilter {
             return "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' blob:; script-src 'self'; "
                     + "connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'";
         }
-        if (request.getRequestURI().startsWith("/staff/qr")) {
+        if (request.getRequestURI().startsWith("/staff/")) {
             return "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' blob:; script-src 'self'; "
                     + "connect-src 'self'; base-uri 'none'; form-action 'self'";
         }
@@ -57,6 +57,6 @@ public class TraceAndSecurityHeaderFilter extends OncePerRequestFilter {
     }
 
     private static boolean personal(String uri) {
-        return customerPage(uri) || uri.startsWith("/staff/qr");
+        return customerPage(uri) || uri.startsWith("/staff/");
     }
 }

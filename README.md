@@ -8,14 +8,15 @@
 
 | | |
 | --- | --- |
-| QR | `dev.loyalty.platform.customerqr`, `POST /card/qr`, `POST /staff/qr/verify`, `GET /staff/qr` |
+| QR | `dev.loyalty.platform.customerqr`, `POST /card/qr`, `POST /staff/qr/verify`, `POST /staff/qr/scan`, `GET /staff/qr` |
 | Карта и регистрация | `dev.loyalty.platform.webcard`, `dev.loyalty.platform.customer` |
-| Сотрудник | `dev.loyalty.platform.identity` |
+| Сотрудник | `dev.loyalty.platform.identity`, браузер: `dev.loyalty.platform.staffbrowser` |
 | Loyalty core | `dev.loyalty.platform.loyalty` |
 | Архитектура QR | [docs/architecture/customer-qr.md](docs/architecture/customer-qr.md) |
-| API | [docs/api/customer-qr.md](docs/api/customer-qr.md) |
-| Таблица V7 | [docs/data/customer-qr.md](docs/data/customer-qr.md) |
-| ADR | [ADR-0003](spec/docs/adr/ADR-0003-opaque-short-lived-one-time-customer-qr.md) |
+| Рабочее место бариста | [docs/architecture/staff-browser.md](docs/architecture/staff-browser.md) |
+| API | [docs/api/customer-qr.md](docs/api/customer-qr.md), [docs/api/staff-browser.md](docs/api/staff-browser.md) |
+| Таблицы | [V7](docs/data/customer-qr.md), [V8](docs/data/staff-browser.md) |
+| ADR | [ADR-0003](spec/docs/adr/ADR-0003-opaque-short-lived-one-time-customer-qr.md), [ADR-0004](spec/docs/adr/ADR-0004-staff-browser-session.md) |
 | Очистка старых QR | [runbook](docs/operations/customer-qr-retention.runbook.sql) |
 | Исторические пакеты | `spec/`. Handoff PR-005: [spec/README_PR005.md](spec/README_PR005.md) |
 
@@ -64,13 +65,26 @@ loyalty:
   staff:
     qr-scan:
       enabled: true
+    browser:
+      enabled: true
+      cookie-secure: false
 ```
 
-Тексты карты и сканера тоже перекрываются YAML (`loyalty.web-card.ui`, `loyalty.staff.qr-scan.ui`). Примеры полей: `web-card-ui.example.yml`.
+Тексты карты, сканера и входа бариста перекрываются YAML (`loyalty.web-card.ui`, `loyalty.staff.qr-scan.ui`, `loyalty.staff.browser.ui`). Примеры полей: `web-card-ui.example.yml`, `staff-browser-ui.example.yml`. На HTTPS оставьте `loyalty.staff.browser.cookie-secure: true`.
 
 Клиент после регистрации открывает `/card`. Если membership активна, страница сама запрашивает PNG. Срок кода — минимум из настроенного TTL и конца `CustomerSession`. Пока сессия длиннее TTL, страница обновляет код через `X-QR-Refresh-After-Seconds`. Если сессия кончается раньше, обновления в ту же сессию нет. `FROZEN` и синтетический demo subject код не получают.
 
-`GET /staff/qr` открывается только с заголовком `Authorization: Bearer` действующей staff-сессии. Отдельной браузерной формы входа сотрудника нет, поэтому это ещё не готовое рабочее место бариста. Камера работает в secure context. Если браузер не умеет `BarcodeDetector`, используется локальный jsQR. Поле на странице принимает код с аппаратного сканера.
+## Рабочее место бариста
+
+Флаг `loyalty.staff.browser.enabled` по умолчанию выключен. Для локального пилота включите его вместе со scanner и customer QR. На HTTP нужен `cookie-secure: false`, иначе браузер не сохранит `__Host-` cookie.
+
+Первый пароль задаёт существующий `POST /v1/staff/accounts`. Роль `BARISTA` и точку выдаёт администратор организации через приглашение. Пароль передаётся сотруднику вне логов и вне репозитория. Смена пароля: `POST /v1/organizations/{organizationId}/staff/{staffUserId}/password` с Bearer-сессией администратора и `X-Admin-Grant`. Сброса по телефону нет.
+
+Дальше сотрудник открывает `http://127.0.0.1:8080/staff/login`, попадает в `/staff/workspace`, выбирает точку, если их несколько, и открывает `/staff/qr`. Страница читает QR камерой или полем аппаратного сканера и отправляет его cookie-запросом `POST /staff/qr/scan`. Bearer в браузер подставлять не нужно. `POST /staff/qr/verify` для API-клиентов остаётся с заголовком `Authorization`.
+
+Выход — кнопка на странице смены. Через 30 минут без запросов или через 8 часов сессия кончается, и вход нужен снова.
+
+Камера работает в secure context. Если браузер не умеет `BarcodeDetector`, используется локальный jsQR. Поле на странице принимает код с аппаратного сканера.
 
 ## Тесты
 
@@ -78,15 +92,15 @@ loyalty:
 ./gradlew clean test bootJar
 ```
 
-Интеграция QR: `dev.loyalty.platform.webcard.CustomerQrIT` на PostgreSQL 17. Физическая камера и телефон этим набором не подтверждаются.
+Интеграция QR: `dev.loyalty.platform.webcard.CustomerQrIT`. Браузерный вход бариста: `dev.loyalty.platform.webcard.StaffBrowserIT`. Оба идут на PostgreSQL 17. Физическая камера и телефон этим набором не подтверждаются.
 
 ## Миграции
 
-`V1` — схема `infrastructure`. `V2` — staff, organizations, customers. `V3` — outbox. `V4` — loyalty. `V5` — membership credential и member context. `V6` — регистрация и клиентская сессия. `V7` — `customers.customer_qr_presentation`. Исторические файлы V1–V6 не переписываются.
+`V1` — схема `infrastructure`. `V2` — staff, organizations, customers. `V3` — outbox. `V4` — loyalty. `V5` — membership credential и member context. `V6` — регистрация и клиентская сессия. `V7` — `customers.customer_qr_presentation`. `V8` — метаданные браузерной `StaffSession`. Исторические файлы V1–V7 не переписываются.
 
 ## До пилота
 
-- Включить оба QR-флага явно. В production demo subject по-прежнему запрещён.
+- Включить customer QR, staff scanner и, когда пилот готов к браузерному входу, `loyalty.staff.browser.enabled`. В production demo subject по-прежнему запрещён.
+- На HTTPS держать `loyalty.staff.browser.cookie-secure: true`.
 - Запускать [runbook очистки](docs/operations/customer-qr-retention.runbook.sql), пока нет scheduled job.
-- Не считать QR разрешением на начисление или списание.
-- Не обещать бариста вход через браузер, пока нет staff login UI.
+- Не считать QR или вход бариста разрешением на начисление или списание. D-02 открыт.

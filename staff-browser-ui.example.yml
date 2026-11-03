@@ -1,0 +1,22 @@
+# Optional copy override. Restart picks it up; no JAR rebuild is required:
+#   java -jar loyalty-platform-0.1.0-SNAPSHOT.jar \
+#     --spring.profiles.active=local \
+#     --spring.config.additional-location=optional:file:./staff-browser-ui.example.yml
+loyalty:
+  staff:
+    browser:
+      enabled: true
+      cookie-secure: false
+      idle-timeout: PT30M
+      ui:
+        title: "Вход бариста"
+        submit: "Войти"
+        failure: "Не удалось войти. Проверьте данные или попробуйте позже."
+        scan: "Сканировать карту"
+        logout: "Выйти"
+        session-status: "Смена активна ещё {minutes} мин"
+    qr-scan:
+      enabled: true
+      ui:
+        title: "Сканер"
+        lead: "Считайте QR-код карты на выбранной точке."

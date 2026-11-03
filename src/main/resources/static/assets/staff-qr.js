@@ -14,6 +14,7 @@
   var stream = null;
   var timer = 0;
   var busy = false;
+  var stopped = false;
   var detector = null;
 
   function text(name) {
@@ -74,8 +75,13 @@
     }
   }
 
+  function csrfToken() {
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? (meta.getAttribute('content') || '') : '';
+  }
+
   function submitPayload(payload) {
-    if (busy) {
+    if (busy || stopped) {
       return;
     }
     var value = (payload || '').trim();
@@ -87,11 +93,15 @@
     stopCamera();
     var locationSelect = document.getElementById('qr-location');
     var locationId = locationSelect ? locationSelect.value : '';
-    fetch('/staff/qr/verify', {
+    fetch('/staff/qr/scan', {
       method: 'POST',
       credentials: 'same-origin',
       cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'X-CSRF-TOKEN': csrfToken()
+      },
       body: JSON.stringify({ payload: value, locationId: locationId })
     }).then(function (response) {
       return response.json().then(function (body) {
@@ -101,6 +111,12 @@
       });
     }).then(function (outcome) {
       var code = outcome.body.code || '';
+      if (outcome.status === 401) {
+        stopped = true;
+        show(text('data-session-ended'));
+        window.location.assign('/staff/login');
+        return;
+      }
       if (outcome.ok && outcome.body.identified) {
         show(text('data-success') + ' ' + text('data-organization-label') + ': ' + (outcome.body.organizationName || '')
           + '. ' + text('data-membership-label') + ': ' + (outcome.body.membershipId || ''));
@@ -123,7 +139,9 @@
       show(text('data-rejected'));
     }).finally(function () {
       busy = false;
-      next.hidden = false;
+      if (!stopped) {
+        next.hidden = false;
+      }
     });
   }
 
