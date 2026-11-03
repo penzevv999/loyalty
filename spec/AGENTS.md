@@ -1,4 +1,10 @@
-# AGENTS.md — active PR-004 (Loyalty Engine DDL)
+# AGENTS.md — historical instructions for PR-004 (Loyalty Engine DDL)
+
+Этот файл описывает прежний этап PR-004. Он не задаёт текущий объём работ и не отменяет принятые PR-005, PR-007-B и PR-007-C.
+
+Текущая точка входа: [корневой README](../README.md). Протокол customer QR: [docs/architecture/customer-qr.md](../docs/architecture/customer-qr.md). Каталог `spec/` — исторические пакеты, см. [spec/README.md](README.md).
+
+Правила ниже сохранены как история этапа PR-004: V4-only DDL, запрет Loyalty REST в том PR и запрет правки V1–V3. Они не являются активным stage и не ограничивают уже принятый код следующих PR.
 
 Architect: ChatGPT · Implementation: Cursor (code only) · Independent verification: Codex (READ-ONLY).
 

@@ -142,12 +142,12 @@ class Pr003OutboxIT {
 
     @Test
     void obx01To03MigrationSchemaAndEnvelopeGuard() throws Exception {
-        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(6);
+        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(7);
         assertThat(jdbc.queryForList("select version from flyway_schema_history order by installed_rank", String.class))
-                .containsExactly("1", "2", "3", "4", "5", "6");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7");
         assertThat(jdbc.queryForObject("select bool_and(success) from flyway_schema_history", Boolean.class)).isTrue();
         flyway.migrate();
-        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(6);
+        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(7);
 
         assertThat(sha1(Path.of("src/main/resources/db/migration/V1__bootstrap.sql"))).isEqualTo(V1_SHA1);
         assertThat(sha1(Path.of("src/main/resources/db/migration/V2__identity_organizations_customers.sql"))).isEqualTo(V2_SHA1);

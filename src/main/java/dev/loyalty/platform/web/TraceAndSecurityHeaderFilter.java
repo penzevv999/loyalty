@@ -41,17 +41,22 @@ public class TraceAndSecurityHeaderFilter extends OncePerRequestFilter {
             return "default-src 'none'; script-src 'self'; connect-src 'self'";
         }
         if (customerPage(request.getRequestURI())) {
-            return "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; script-src 'self'; "
-                    + "manifest-src 'self'; base-uri 'none'; form-action 'self'";
+            return "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' blob:; script-src 'self'; "
+                    + "connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'";
+        }
+        if (request.getRequestURI().startsWith("/staff/qr")) {
+            return "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' blob:; script-src 'self'; "
+                    + "connect-src 'self'; base-uri 'none'; form-action 'self'";
         }
         return "default-src 'none'";
     }
 
     private static boolean customerPage(String uri) {
-        return "/card".equals(uri) || "/recover".equals(uri) || uri.startsWith("/join/") || uri.startsWith("/session/");
+        return "/card".equals(uri) || "/card/qr".equals(uri) || "/recover".equals(uri)
+                || uri.startsWith("/join/") || uri.startsWith("/session/");
     }
 
     private static boolean personal(String uri) {
-        return customerPage(uri);
+        return customerPage(uri) || uri.startsWith("/staff/qr");
     }
 }

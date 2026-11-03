@@ -130,6 +130,14 @@ public class WebCardUiProperties {
         private String rewardProgress = "Ещё {remaining} до следующей награды";
         private String emptyRewards = "Наград пока нет";
         private String qrPending = "QR-код появится здесь после подключения";
+        private String qrShow = "Покажите код бариста";
+        private String qrRemaining = "Осталось {seconds} с";
+        private String qrRefreshing = "Обновляем код";
+        private String qrOffline = "Нет соединения. Код обновится, когда связь вернётся.";
+        private String qrSessionClosed = "Сессия карты недоступна. Откройте карту снова.";
+        private String qrDisabled = "QR для кассы сейчас выключен.";
+        private String qrUnavailable = "Сейчас нельзя показать код.";
+        private String qrExpired = "Срок кода истёк.";
         private String balanceNotOpen = "Баланс ещё не открыт.";
         private String programNotConfigured = "Программа лояльности ещё не настроена.";
         private String mechanicNotConfigured = "Активная механика не настроена. Показаны только сохранённые значения.";
@@ -174,6 +182,23 @@ public class WebCardUiProperties {
         public void setQrPending(String qrPending) {
             this.qrPending = qrPending;
         }
+
+        public String getQrShow() { return qrShow; }
+        public void setQrShow(String qrShow) { this.qrShow = qrShow; }
+        public String getQrRemaining() { return qrRemaining; }
+        public void setQrRemaining(String qrRemaining) { this.qrRemaining = qrRemaining; }
+        public String getQrRefreshing() { return qrRefreshing; }
+        public void setQrRefreshing(String qrRefreshing) { this.qrRefreshing = qrRefreshing; }
+        public String getQrOffline() { return qrOffline; }
+        public void setQrOffline(String qrOffline) { this.qrOffline = qrOffline; }
+        public String getQrSessionClosed() { return qrSessionClosed; }
+        public void setQrSessionClosed(String qrSessionClosed) { this.qrSessionClosed = qrSessionClosed; }
+        public String getQrDisabled() { return qrDisabled; }
+        public void setQrDisabled(String qrDisabled) { this.qrDisabled = qrDisabled; }
+        public String getQrUnavailable() { return qrUnavailable; }
+        public void setQrUnavailable(String qrUnavailable) { this.qrUnavailable = qrUnavailable; }
+        public String getQrExpired() { return qrExpired; }
+        public void setQrExpired(String qrExpired) { this.qrExpired = qrExpired; }
 
         public String getBalanceNotOpen() {
             return balanceNotOpen;

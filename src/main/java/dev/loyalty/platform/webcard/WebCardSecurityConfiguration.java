@@ -31,6 +31,7 @@ public class WebCardSecurityConfiguration {
         requestHandler.setCsrfRequestAttributeName(null);
         http.securityMatcher(
                         "/card",
+                        "/card/qr",
                         "/join/**",
                         "/recover",
                         "/session/**",

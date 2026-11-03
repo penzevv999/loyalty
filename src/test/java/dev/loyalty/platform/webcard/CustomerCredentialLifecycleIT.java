@@ -242,7 +242,8 @@ class CustomerCredentialLifecycleIT {
                 .andExpect(header().string("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'"));
         mvc.perform(get("/card"))
                 .andExpect(header().string("Content-Security-Policy", containsString("default-src 'none'")))
-                .andExpect(header().string("Content-Security-Policy", not(containsString("connect-src"))))
+                .andExpect(header().string("Content-Security-Policy", containsString("connect-src 'self'")))
+                .andExpect(header().string("Content-Security-Policy", not(containsString("connect-src *"))))
                 .andExpect(header().string("Cache-Control", containsString("no-store")));
         mvc.perform(get("/favicon.ico"))
                 .andExpect(header().string("Content-Security-Policy", "default-src 'none'"));

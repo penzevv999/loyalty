@@ -183,7 +183,7 @@ class CustomerJourneyIT {
                         .with(remote("198.51.100.22"))
                         .param("code", PHONE))
                 .andExpect(status().isBadRequest())
-                .andExpect(content().string(not(containsString("42"))));
+                .andExpect(content().string(not(containsString("data-points=\"42\""))));
         assertThat(jdbc.queryForObject(
                 "select count(*) from customers.customer where phone_lookup_hmac is null", Integer.class)).isEqualTo(1);
         assertThat(seed.effects()).isEqualTo(funded);

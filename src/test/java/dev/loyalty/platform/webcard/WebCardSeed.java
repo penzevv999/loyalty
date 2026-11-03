@@ -7,7 +7,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 public final class WebCardSeed {
 
-    static final String PASSWORD_HASH = "$2a$12$aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    public static final String PASSWORD_HASH = "$2a$12$aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     static final String POINTS_RULES = "{\"rulesSchemaVersion\":1,\"cashbackPercent\":5,\"maxRedemptionPercent\":50,\"pointsLifetimeDays\":30}";
     static final String STAMP_RULES = "{\"rulesSchemaVersion\":1,\"threshold\":8}";
 
@@ -164,6 +164,7 @@ public final class WebCardSeed {
                     loyalty.operation,
                     loyalty.account,
                     loyalty.program_version,
+                    customers.customer_qr_presentation,
                     customers.recovery_attempt,
                     customers.customer_security_event,
                     customers.recovery_code,

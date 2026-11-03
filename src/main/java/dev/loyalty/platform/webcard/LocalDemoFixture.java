@@ -8,7 +8,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * The only membership a local demo may open. YAML ids are not proof of membership;
  * the row must be the fixture this class inserts.
  */
-final class LocalDemoFixture {
+public final class LocalDemoFixture {
 
     static final UUID ORGANIZATION_ID = UUID.fromString("11111111-1111-4111-8111-111111111111");
     static final UUID MEMBERSHIP_ID = UUID.fromString("22222222-2222-4222-8222-222222222222");
@@ -24,7 +24,7 @@ final class LocalDemoFixture {
     private LocalDemoFixture() {
     }
 
-    static boolean isCanonical(UUID organizationId, UUID membershipId) {
+    public static boolean isCanonical(UUID organizationId, UUID membershipId) {
         return ORGANIZATION_ID.equals(organizationId) && MEMBERSHIP_ID.equals(membershipId);
     }
 

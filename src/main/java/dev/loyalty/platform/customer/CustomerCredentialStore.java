@@ -264,6 +264,7 @@ public class CustomerCredentialStore {
                 .param("now", offset(now))
                 .param("hash", hash)
                 .update();
+        revokePresentationsForSessionHash(hash, now);
     }
 
     public void revokeDeviceHash(byte[] hash, Instant now) {
@@ -288,6 +289,59 @@ public class CustomerCredentialStore {
                 """)
                 .param("now", offset(now))
                 .param("customer", customerId)
+                .update();
+        revokePresentationsForCustomer(customerId, now);
+    }
+
+    /**
+     * Logout and recovery already hold the customer row. QR for those sessions
+     * is revoked in the same transaction and does not touch another customer's rows.
+     */
+    public void revokePresentationsForCustomer(UUID customerId, Instant now) {
+        jdbc.sql("""
+                update customers.customer_qr_presentation
+                set revoked_at = :now
+                where customer_id = :customer
+                  and revoked_at is null
+                  and consumed_at is null
+                """)
+                .param("now", offset(now))
+                .param("customer", customerId)
+                .update();
+    }
+
+    /**
+     * Device refresh may leave an older session expired. QR for that session stops
+     * here. A different session that is still inside its window keeps its own QR.
+     */
+    public void revokePresentationsOfUnusableSessions(UUID customerId, Instant now) {
+        jdbc.sql("""
+                update customers.customer_qr_presentation as qr
+                set revoked_at = :now
+                from customers.customer_session as session
+                where qr.customer_session_id = session.id
+                  and session.customer_id = :customer
+                  and qr.revoked_at is null
+                  and qr.consumed_at is null
+                  and (session.revoked_at is not null or session.expires_at <= :now)
+                """)
+                .param("now", offset(now))
+                .param("customer", customerId)
+                .update();
+    }
+
+    private void revokePresentationsForSessionHash(byte[] hash, Instant now) {
+        jdbc.sql("""
+                update customers.customer_qr_presentation as qr
+                set revoked_at = :now
+                from customers.customer_session as session
+                where qr.customer_session_id = session.id
+                  and session.verifier_hash = :hash
+                  and qr.revoked_at is null
+                  and qr.consumed_at is null
+                """)
+                .param("now", offset(now))
+                .param("hash", hash)
                 .update();
     }
 

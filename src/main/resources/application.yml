@@ -53,6 +53,13 @@ loyalty:
     refresh-grace: PT5S
     recovery-window: PT15M
     recovery-max-failures: 5
+    qr:
+      enabled: false
+      ttl: PT60S
+      refresh-after: PT45S
+      min-interval: PT5S
+      max-per-window: 30
+      rate-window: PT15M
     cookie-secure: true
     phone-key: ""
     ui:
@@ -99,6 +106,14 @@ loyalty:
         reward-progress: "Ещё {remaining} до следующей награды"
         empty-rewards: "Наград пока нет"
         qr-pending: "QR-код появится здесь после подключения"
+        qr-show: "Покажите код бариста"
+        qr-remaining: "Осталось {seconds} с"
+        qr-refreshing: "Обновляем код"
+        qr-offline: "Нет соединения. Код обновится, когда связь вернётся."
+        qr-session-closed: "Сессия карты недоступна. Откройте карту снова."
+        qr-disabled: "QR для кассы сейчас выключен."
+        qr-unavailable: "Сейчас нельзя показать код."
+        qr-expired: "Срок кода истёк."
         balance-not-open: "Баланс ещё не открыт."
         program-not-configured: "Программа лояльности ещё не настроена."
         mechanic-not-configured: "Активная механика не настроена. Показаны только сохранённые значения."
@@ -118,6 +133,28 @@ loyalty:
         unknown: "Неизвестный статус"
       accessibility:
         stamp-progress: "Прогресс покупок"
+  staff:
+    qr-scan:
+      enabled: false
+      ui:
+        title: "Сканер"
+        lead: "Страница открывается только с действующей StaffSession. В браузере отдельного входа сотрудника пока нет."
+        location-label: "Точка"
+        start-camera: "Включить камеру"
+        stop-camera: "Остановить камеру"
+        manual-label: "Код со сканера"
+        manual-submit: "Проверить"
+        success: "Клиент подтверждён"
+        rejected: "Код не принят"
+        expired: "Срок кода истёк"
+        consumed: "Код уже использован"
+        revoked: "Код отозван"
+        inactive: "Участие недоступно"
+        disabled: "Сканер выключен"
+        next: "Следующий код"
+        camera-unavailable: "Камера недоступна. Можно ввести код со сканера."
+        membership-label: "Участие"
+        organization-label: "Кофейня"
 
 management:
   endpoints:
