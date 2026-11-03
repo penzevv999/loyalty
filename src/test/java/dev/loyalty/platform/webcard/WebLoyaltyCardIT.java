@@ -225,7 +225,7 @@ class WebLoyaltyCardIT {
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("data-phase=\"inactive\"")))
                 .andExpect(content().string(not(containsString("Скрытая витрина"))))
-                .andExpect(content().string(not(containsString("77"))))
+                .andExpect(content().string(not(containsString("data-points"))))
                 .andExpect(content().string(not(containsString("Карта обновляется после покупки"))));
     }
 

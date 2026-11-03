@@ -86,7 +86,9 @@ Set-Cookie: __Host-staff-session=<token>; Path=/; Max-Age=...; HttpOnly; Secure;
 
 ## GET /staff/qr
 
-HTML сканера. Открывается и browser cookie, и прежним `Authorization: Bearer`. Список точек по-прежнему строится из assignment, не из query. Без сессии — `401`. При выключенном `loyalty.staff.qr-scan.enabled` — `404 QR_DISABLED`. Выключенный browser flag bearer-доступ к этой странице не закрывает.
+HTML сканера. Открывается и browser cookie, и прежним `Authorization: Bearer`. Без сессии — `401`. При выключенном `loyalty.staff.qr-scan.enabled` — `404 QR_DISABLED`. Выключенный browser flag bearer-доступ к этой странице не закрывает.
+
+Для browser cookie страница показывает точку из `staff_browser_session.selected_location_id` и не берёт её из query. Выбор заново проверяется по assignment. Если точек несколько и ничего не выбрано, страница просит выбрать точку в смене и не показывает сканер. Если точка одна, сервер записывает её в browser-сессию. Недоступный сохранённый выбор не подменяется первой точкой списка. Bearer-страница по-прежнему строит список из assignment: `POST /staff/qr/verify` получает `locationId` от клиента.
 
 Камера включается кнопкой и только в secure context. Поле принимает код аппаратного сканера. Скрипт страницы отправляет payload на `POST /staff/qr/scan` с cookie и `X-CSRF-TOKEN`. Bearer в JavaScript не подставляется. При `401` скрипт останавливается и уходит на `/staff/login`.
 
@@ -99,13 +101,15 @@ Cookie-версия проверки QR. Логику consume не копиру�
 | Auth | Browser cookie. Заголовок Bearer эту ручку не авторизует |
 | CSRF | Обязателен |
 | Флаги | `loyalty.staff.browser.enabled`, `loyalty.customer.qr.enabled`, `loyalty.staff.qr-scan.enabled` |
-| Тело | Как у verify: `payload`, `locationId`. `organizationId` и `membershipId` игнорируются |
+| Тело | `payload`. `locationId` необязателен и может только повторить сохранённый выбор. `organizationId` и `membershipId` игнорируются |
 | Cache-Control | `no-store` |
-| Side effects | Одна presentation помечается consumed. Финансовых записей нет |
+| Side effects | Одна presentation помечается consumed. `consumed_at_location_id` равен проверенному выбору browser-сессии. Финансовых записей нет |
+
+Рабочая точка читается из текущей `StaffBrowserSession`, а не из первой точки списка. Перед `consume` сервер снова проверяет сессию, роль `BARISTA`, организацию, статус точки и действующее назначение. Сохранённый id сам права не даёт. Запрос не меняет выбранную точку.
 
 Успех `200` — тот же JSON, что у verify: `identified`, `membershipId`, `organizationId`, `membershipState`, `locationId`, `organizationName`. Телефона и сырого QR в ответе нет.
 
-Ошибки consume те же: `400 QR_REJECTED`, `409 QR_CONSUMED`, `422 QR_EXPIRED`, `422 QR_REVOKED`, `422 QR_INACTIVE`, `422 VALIDATION_ERROR`, `404 QR_DISABLED`. Нет cookie, сессия отозвана или истекла — `401`. Нет CSRF — `403`. Флаг browser выключен — `404 BROWSER_DISABLED`.
+Нет сохранённого или он уже недоступен — `409 LOCATION_REQUIRED`, QR не потреблён. `locationId` в теле не совпал с выбором — `403 ACCESS_DENIED`, выбор и QR не меняются. Ошибки consume те же: `400 QR_REJECTED`, `409 QR_CONSUMED`, `422 QR_EXPIRED`, `422 QR_REVOKED`, `422 QR_INACTIVE`, `422 VALIDATION_ERROR`, `404 QR_DISABLED`. Нет cookie, сессия отозвана или истекла — `401`. Нет CSRF — `403`. Флаг browser выключен — `404 BROWSER_DISABLED`.
 
 ## POST /staff/qr/verify
 
@@ -123,4 +127,4 @@ Cookie-версия проверки QR. Логику consume не копиру�
 | Эффект | Новый verifier `{bcrypt-sha256-v1}`, счётчик неудач сброшен, все `StaffSession` этого сотрудника отозваны |
 | Ответ | `204`. Пароль в теле нет |
 
-Нет сессии — `401`. Нет прав администратора — `403`. Сотрудник без активной роли в этой организации — `404`. Слишком короткий пароль — `422`. Анонимный вызов и сброс по телефону невозможны.
+Учётная запись глобальная. Сброс разрешён только когда все её активные роли и активные assignment находятся в этой организации и нет активной `identity.platform_role`. Общая учётная запись или platform admin — `403 ACCESS_DENIED`: hash, сессии и browser-строка не меняются. Сотрудник без активной роли в этой организации — `404`. Нет сессии — `401`. Нет admin grant или он не для этой организации — `403 MFA_REQUIRED`. Нет прав администратора — `403`. Слишком короткий пароль — `422`. Отдельного пароля на организацию нет. Анонимный вызов и сброс по телефону невозможны.

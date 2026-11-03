@@ -22,7 +22,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
  *
  * <p>{@code GET /staff/qr} still accepts a bearer StaffSession so the existing scanner contract
  * keeps working when the browser flag is off. A bearer header never authorizes
- * {@code POST /staff/qr/scan}, workspace, or logout. The cookie value is not copied into the
+ * {@code POST /staff/qr/scan}, workspace, or logout. Cookie authentication is marked
+ * {@link StaffBrowserCookies#CREDENTIALS}; bearer authentication on the scanner page is not,
+ * so the page can keep the bearer location list. The cookie value is not copied into the
  * security credentials.
  */
 public class StaffBrowserAuthenticationFilter extends OncePerRequestFilter {
@@ -101,7 +103,7 @@ public class StaffBrowserAuthenticationFilter extends OncePerRequestFilter {
             }
             return false;
         }
-        setAuthentication(principal.get());
+        setAuthentication(principal.get(), StaffBrowserCookies.CREDENTIALS);
         return true;
     }
 
@@ -115,16 +117,16 @@ public class StaffBrowserAuthenticationFilter extends OncePerRequestFilter {
             return false;
         }
         try {
-            setAuthentication(sessions.requireBearer(token));
+            setAuthentication(sessions.requireBearer(token), "bearer");
             return true;
         } catch (DomainFailure ex) {
             return false;
         }
     }
 
-    private static void setAuthentication(StaffPrincipal principal) {
+    private static void setAuthentication(StaffPrincipal principal, Object credentials) {
         UsernamePasswordAuthenticationToken authentication =
-                new UsernamePasswordAuthenticationToken(principal, StaffBrowserCookies.CREDENTIALS, List.of());
+                new UsernamePasswordAuthenticationToken(principal, credentials, List.of());
         SecurityContextHolder.getContext().setAuthentication(authentication);
     }
 

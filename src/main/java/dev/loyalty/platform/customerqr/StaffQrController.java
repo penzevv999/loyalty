@@ -6,6 +6,7 @@ import dev.loyalty.platform.identity.application.StaffPrincipal;
 import dev.loyalty.platform.shared.DomainFailure;
 import dev.loyalty.platform.staffbrowser.StaffBrowserCookies;
 import dev.loyalty.platform.staffbrowser.StaffBrowserProperties;
+import dev.loyalty.platform.staffbrowser.StaffBrowserService;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -29,11 +30,17 @@ public class StaffQrController {
     private final CustomerQrService qr;
     private final StaffScannerProperties properties;
     private final StaffBrowserProperties browser;
+    private final StaffBrowserService browserSessions;
 
-    public StaffQrController(CustomerQrService qr, StaffScannerProperties properties, StaffBrowserProperties browser) {
+    public StaffQrController(
+            CustomerQrService qr,
+            StaffScannerProperties properties,
+            StaffBrowserProperties browser,
+            StaffBrowserService browserSessions) {
         this.qr = qr;
         this.properties = properties;
         this.browser = browser;
+        this.browserSessions = browserSessions;
     }
 
     @GetMapping("/staff/qr")
@@ -42,12 +49,20 @@ public class StaffQrController {
             throw DomainFailure.of(404, "QR_DISABLED", "QR scanning is disabled");
         }
         StaffPrincipal principal = principal(authentication);
+        boolean browserSession = browser.isEnabled() && browserPrincipal(authentication);
         ModelAndView model = new ModelAndView("staff/qr-scanner");
         model.addObject("ui", properties.getQrScan().getUi());
         model.addObject("browser", browser.getUi());
-        model.addObject("locations", qr.locations(principal));
         model.addObject("csrf", csrf);
         model.addObject("browserEnabled", browser.isEnabled());
+        model.addObject("browserSession", browserSession);
+        if (browserSession) {
+            model.addObject("selectedPlace", browserSessions.selectedScanPlace(principal).orElse(null));
+            model.addObject("locations", java.util.List.of());
+        } else {
+            model.addObject("selectedPlace", null);
+            model.addObject("locations", qr.locations(principal));
+        }
         return model;
     }
 
@@ -59,7 +74,8 @@ public class StaffQrController {
 
     /**
      * Cookie session only. CSRF is required by the browser security chain.
-     * The body location is checked again by the existing consume rules; it is not trusted by itself.
+     * The workplace location is the saved browser choice, checked again before consume.
+     * A body location id may only repeat that choice. It cannot move the scan.
      */
     @PostMapping("/staff/qr/scan")
     @ResponseBody
@@ -70,7 +86,14 @@ public class StaffQrController {
         if (authentication == null || !StaffBrowserCookies.CREDENTIALS.equals(authentication.getCredentials())) {
             throw DomainFailure.of(401, "UNAUTHENTICATED", "Authentication is required");
         }
-        return verified(request, principal(authentication));
+        StaffPrincipal principal = principal(authentication);
+        UUID locationId = browserSessions.requireScanLocation(
+                principal, request == null ? null : request.locationId());
+        CustomerQrService.Scan scan = qr.consume(
+                principal,
+                request == null ? null : request.payload(),
+                locationId);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(scan);
     }
 
     private ResponseEntity<CustomerQrService.Scan> verified(VerifyRequest request, StaffPrincipal principal) {
@@ -83,6 +106,10 @@ public class StaffQrController {
 
     private static StaffPrincipal principal(Authentication authentication) {
         return authentication != null && authentication.getPrincipal() instanceof StaffPrincipal staff ? staff : null;
+    }
+
+    private static boolean browserPrincipal(Authentication authentication) {
+        return authentication != null && StaffBrowserCookies.CREDENTIALS.equals(authentication.getCredentials());
     }
 
     /**

@@ -11,6 +11,9 @@
   var submit = document.getElementById('qr-submit');
   var result = document.getElementById('qr-result');
   var next = document.getElementById('qr-next');
+  if (!start || !submit || !manual) {
+    return;
+  }
   var stream = null;
   var timer = 0;
   var busy = false;
@@ -92,7 +95,10 @@
     busy = true;
     stopCamera();
     var locationSelect = document.getElementById('qr-location');
-    var locationId = locationSelect ? locationSelect.value : '';
+    var body = { payload: value };
+    if (locationSelect && locationSelect.value) {
+      body.locationId = locationSelect.value;
+    }
     fetch('/staff/qr/scan', {
       method: 'POST',
       credentials: 'same-origin',
@@ -102,7 +108,7 @@
         'Accept': 'application/json',
         'X-CSRF-TOKEN': csrfToken()
       },
-      body: JSON.stringify({ payload: value, locationId: locationId })
+      body: JSON.stringify(body)
     }).then(function (response) {
       return response.json().then(function (body) {
         return { ok: response.ok, status: response.status, body: body || {} };
@@ -122,7 +128,9 @@
           + '. ' + text('data-membership-label') + ': ' + (outcome.body.membershipId || ''));
         return;
       }
-      if (code === 'QR_EXPIRED') {
+      if (code === 'LOCATION_REQUIRED') {
+        show(text('data-location-required'));
+      } else if (code === 'QR_EXPIRED') {
         show(text('data-expired'));
       } else if (code === 'QR_CONSUMED') {
         show(text('data-consumed'));

@@ -136,6 +136,44 @@ public class StaffBrowserService {
                 places.isEmpty());
     }
 
+    /**
+     * Location the browser scanner may show. The saved id is re-checked against active assignments.
+     * A single available location is stored when nothing is selected yet. A stale or missing choice
+     * is empty: the scanner must not fall back to another location.
+     */
+    @Transactional
+    public java.util.Optional<Place> selectedScanPlace(StaffPrincipal principal) {
+        return resolveScanPlace(principal);
+    }
+
+    /**
+     * Location passed to QR consume for a browser scan. A client location id is accepted only when
+     * it equals the saved choice. It cannot switch the workplace. Missing or revoked choice fails
+     * closed before consume.
+     */
+    @Transactional
+    public UUID requireScanLocation(StaffPrincipal principal, UUID requestedLocationId) {
+        Place place = resolveScanPlace(principal).orElseThrow(() ->
+                DomainFailure.of(409, "LOCATION_REQUIRED", "Location selection is required"));
+        if (requestedLocationId != null && !requestedLocationId.equals(place.locationId())) {
+            throw DomainFailure.of(403, "ACCESS_DENIED", "Access denied");
+        }
+        return place.locationId();
+    }
+
+    private java.util.Optional<Place> resolveScanPlace(StaffPrincipal principal) {
+        if (principal == null || lockRow(principal.sessionId()).isEmpty()) {
+            throw DomainFailure.of(401, "UNAUTHENTICATED", "Authentication is required");
+        }
+        List<Place> places = places(principal.staffUserId());
+        Selection selection = selection(principal.sessionId());
+        if (selection.locationId() == null && places.size() == 1) {
+            saveSelection(principal.sessionId(), places.get(0).locationId());
+            return java.util.Optional.of(places.get(0));
+        }
+        return java.util.Optional.ofNullable(selectedPlace(places, selection.locationId()));
+    }
+
     @Transactional
     public void selectLocation(StaffPrincipal principal, UUID locationId) {
         if (locationId == null || places(principal.staffUserId()).stream().noneMatch(place -> locationId.equals(place.locationId()))) {
