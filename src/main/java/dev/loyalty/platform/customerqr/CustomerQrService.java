@@ -5,6 +5,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.beans.factory.ObjectProvider;
+
 import dev.loyalty.platform.customer.CustomerCredentialStore;
 import dev.loyalty.platform.customer.CustomerProperties;
 import dev.loyalty.platform.customer.CustomerTokens;
@@ -29,7 +31,8 @@ import org.springframework.transaction.annotation.Transactional;
  * {@code min(issuedAt + configured TTL, customerSession.expiresAt)} using
  * {@code clock_timestamp()} only after those locks. Less than one second of session
  * life does not mint a code. A failed consume rolls back and leaves an unexpired code
- * usable. No loyalty balance, ledger, stamp, reward, purchase, or outbox row is written.
+ * usable. Consume does not write a loyalty balance, ledger, stamp, reward, operation, or outbox row.
+ * A requested purchase authorization is inserted in this same transaction and rolls back with it.
  */
 @Service
 public class CustomerQrService {
@@ -38,16 +41,19 @@ public class CustomerQrService {
     private final CustomerCredentialStore credentials;
     private final CustomerProperties customers;
     private final StaffScannerProperties staff;
+    private final ObjectProvider<PurchaseScanOpener> purchases;
 
     public CustomerQrService(
             CustomerQrStore qr,
             CustomerCredentialStore credentials,
             CustomerProperties customers,
-            StaffScannerProperties staff) {
+            StaffScannerProperties staff,
+            ObjectProvider<PurchaseScanOpener> purchases) {
         this.qr = qr;
         this.credentials = credentials;
         this.customers = customers;
         this.staff = staff;
+        this.purchases = purchases;
     }
 
     @Transactional(readOnly = true)
@@ -121,6 +127,15 @@ public class CustomerQrService {
      */
     @Transactional
     public Scan consume(StaffPrincipal principal, String payloadText, UUID locationId) {
+        return consume(principal, payloadText, locationId, false);
+    }
+
+    /**
+     * {@code openPurchase} asks for one purchase authorization in this same transaction.
+     * Bearer verification passes false and never opens one.
+     */
+    @Transactional
+    public Scan consume(StaffPrincipal principal, String payloadText, UUID locationId, boolean openPurchase) {
         if (!customers.getQr().isEnabled() || !staff.getQrScan().isEnabled()) {
             throw DomainFailure.of(404, "QR_DISABLED", "QR scanning is disabled");
         }
@@ -177,13 +192,29 @@ public class CustomerQrService {
             throw DomainFailure.of(409, "QR_CONSUMED", "QR was already used");
         }
         credentials.event(presentation.organizationId(), presentation.customerId(), "QR_CONSUMED");
+        PurchaseScanOpener.Opened opened = null;
+        if (openPurchase) {
+            PurchaseScanOpener opener = purchases.getIfAvailable();
+            if (opener == null) {
+                throw DomainFailure.of(503, "SERVICE_UNAVAILABLE", "Purchase authorization is unavailable");
+            }
+            opened = opener.open(
+                    principal,
+                    presentation.id(),
+                    presentation.organizationId(),
+                    presentation.customerId(),
+                    presentation.membershipId(),
+                    locationId);
+        }
         return new Scan(
                 true,
                 presentation.membershipId(),
                 presentation.organizationId(),
                 "ACTIVE",
                 locationId,
-                qr.organizationName(presentation.organizationId()).orElse(""));
+                qr.organizationName(presentation.organizationId()).orElse(""),
+                opened == null ? null : opened.authorizationId(),
+                opened == null ? null : opened.expiresAt());
     }
 
     private void enforceRate(UUID sessionId, Instant now) {
@@ -244,6 +275,8 @@ public class CustomerQrService {
             UUID organizationId,
             String membershipState,
             UUID locationId,
-            String organizationName) {
+            String organizationName,
+            UUID purchaseAuthorizationId,
+            Instant purchaseExpiresAt) {
     }
 }

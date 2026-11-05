@@ -63,7 +63,7 @@ X-QR-Refresh-After-Seconds: 45
 | CSRF | Не используется: staff API stateless, как остальные `/v1` staff-методы. Защита — bearer |
 | Флаги | Оба: customer QR и staff scanner |
 | Permission | `BARISTA` в organization кода и ACTIVE assignment на переданный location |
-| Side effects | Одна строка помечается consumed. Баланс, ledger, циклы, награды, покупки и outbox не меняются |
+| Side effects | Одна строка помечается consumed. Баланс, ledger, циклы, награды, operation и outbox не меняются. Purchase Authorization этот метод не создаёт |
 
 ```json
 {

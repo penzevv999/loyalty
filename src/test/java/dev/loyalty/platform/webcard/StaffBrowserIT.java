@@ -154,7 +154,8 @@ class StaffBrowserIT {
         assertThat(scanner.getResponse().getContentAsString()).doesNotContain(session.getValue());
         String script = mvc.perform(get("/assets/staff-qr.js")).andReturn().getResponse().getContentAsString();
         assertThat(script).contains("/staff/qr/scan").doesNotContain("/staff/qr/verify");
-        assertThat(script).doesNotContain("localStorage").doesNotContain("sessionStorage").doesNotContain("Authorization");
+        assertThat(script).doesNotContain("localStorage").doesNotContain("\"Authorization\"").doesNotContain("'Authorization'");
+        assertThat(script).contains("purchase-key:").contains("sessionStorage.getItem(storageKey(id))");
 
         MvcResult card = mvc.perform(get("/card").cookie(joined.session(), joined.device())).andExpect(status().isOk()).andReturn();
         String payload = issue(joined.session(), card);
@@ -182,6 +183,10 @@ class StaffBrowserIT {
         UUID membership = jdbc.queryForObject(
                 "select membership_id from customers.customer_qr_presentation where consumed_at is not null", UUID.class);
         assertThat(success).contains("\"identified\":true").contains(membership.toString()).contains("Северная чашка");
+        assertThat(success).doesNotContain("purchaseAuthorizationId");
+        assertThat(jdbc.queryForObject(
+                "select count(*) from loyalty.purchase_authorization where organization_id = ?",
+                Integer.class, shop.organizationId())).isZero();
         assertThat(success).doesNotContain(payload).doesNotContain(PASSWORD).doesNotContain(session.getValue());
         assertThat(success).doesNotContain("+79991110001").doesNotContain("СекретноеИмяКлиента");
 

@@ -55,7 +55,7 @@
 </head>
 <body>
 <main id="staff-qr"
-      th:attr="data-success=${ui.success},data-rejected=${ui.rejected},data-expired=${ui.expired},data-consumed=${ui.consumed},data-revoked=${ui.revoked},data-inactive=${ui.inactive},data-disabled=${ui.disabled},data-camera=${ui.cameraUnavailable},data-organization-label=${ui.organizationLabel},data-membership-label=${ui.membershipLabel},data-session-ended=${ui.sessionEnded},data-location-required=${browser.chooseLocation}">
+      th:attr="data-success=${ui.success},data-rejected=${ui.rejected},data-expired=${ui.expired},data-consumed=${ui.consumed},data-revoked=${ui.revoked},data-inactive=${ui.inactive},data-disabled=${ui.disabled},data-camera=${ui.cameraUnavailable},data-organization-label=${ui.organizationLabel},data-membership-label=${ui.membershipLabel},data-session-ended=${ui.sessionEnded},data-location-required=${browser.chooseLocation},data-purchase-enabled=${manualPurchase},data-amount-label=${purchaseUi.amountLabel},data-confirm=${purchaseUi.confirm},data-purchase-cancel=${purchaseUi.cancel},data-remaining=${purchaseUi.remaining},data-purchase-success=${purchaseUi.success},data-amount-result=${purchaseUi.amountResult},data-points-result=${purchaseUi.pointsResult},data-stamps-result=${purchaseUi.stampsResult},data-balance-result=${purchaseUi.balanceResult},data-purchase-expired=${purchaseUi.expired},data-purchase-rejected=${purchaseUi.rejected},data-purchase-limit=${purchaseUi.limit},data-purchase-policy=${purchaseUi.policy}">
     <h1 th:text="${ui.title}"></h1>
     <p th:text="${ui.lead}"></p>
     <a class="action quiet" th:if="${browserEnabled}" href="/staff/workspace" th:text="${ui.back}">К смене</a>
@@ -73,6 +73,14 @@
     <input id="qr-manual" th:if="${!browserSession or selectedPlace != null}" type="text" autocomplete="off" spellcheck="false" th:attr="aria-label=${ui.manualLabel}">
     <button id="qr-submit" type="button" th:if="${!browserSession or selectedPlace != null}" th:text="${ui.manualSubmit}"></button>
     <p id="qr-result" class="result"></p>
+    <section id="purchase" hidden>
+        <p id="purchase-remaining"></p>
+        <label id="purchase-amount-label" for="purchase-amount"></label>
+        <input id="purchase-amount" inputmode="decimal" autocomplete="off">
+        <button id="purchase-confirm" type="button"></button>
+        <button id="purchase-cancel" class="quiet" type="button"></button>
+        <p id="purchase-result" class="result"></p>
+    </section>
     <button id="qr-next" type="button" hidden th:text="${ui.next}"></button>
     <form th:if="${browserEnabled}" method="post" action="/staff/logout">
         <input type="hidden" th:if="${csrf != null}" th:name="${csrf.parameterName}" th:value="${csrf.token}">
