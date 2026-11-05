@@ -184,6 +184,7 @@ public final class WebCardSeed {
                     organizations.staff_role,
                     organizations.organization,
                     identity.admin_grant,
+                    identity.staff_browser_session,
                     identity.staff_session,
                     identity.platform_role,
                     identity.mfa_totp,

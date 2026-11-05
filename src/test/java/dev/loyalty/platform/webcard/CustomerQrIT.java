@@ -159,7 +159,7 @@ class CustomerQrIT {
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("Включить камеру")))
                 .andExpect(content().string(containsString("Код со сканера")))
-                .andExpect(content().string(containsString("отдельного входа сотрудника пока нет")))
+                .andExpect(content().string(containsString("Считайте QR-код карты на выбранной точке.")))
                 .andExpect(content().string(containsString("overflow-x: hidden")))
                 .andExpect(content().string(containsString("width=device-width")))
                 .andExpect(header().string("Cache-Control", containsString("no-store")));

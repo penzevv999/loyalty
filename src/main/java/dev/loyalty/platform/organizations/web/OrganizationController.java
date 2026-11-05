@@ -3,6 +3,8 @@ package dev.loyalty.platform.organizations.web;
 import java.util.UUID;
 
 import dev.loyalty.platform.identity.application.StaffPrincipal;
+import dev.loyalty.platform.identity.domain.StaffCredentials;
+import dev.loyalty.platform.identity.validation.CodePointSize;
 import dev.loyalty.platform.organizations.application.OrganizationService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -118,6 +120,17 @@ public class OrganizationController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping("/organizations/{organizationId}/staff/{staffUserId}/password")
+    ResponseEntity<Void> replacePassword(
+            @AuthenticationPrincipal StaffPrincipal principal,
+            @PathVariable UUID organizationId,
+            @PathVariable UUID staffUserId,
+            @RequestHeader(value = "X-Admin-Grant", required = false) String grant,
+            @Valid @RequestBody PasswordRequest request) {
+        organizations.replacePassword(principal, organizationId, staffUserId, request.password(), grant);
+        return ResponseEntity.noContent().build();
+    }
+
     public record ApplyRequest(
             @NotBlank @Pattern(regexp = "\\d{10}|\\d{12}") String inn,
             @NotBlank @Size(max = 300) String legalName,
@@ -143,5 +156,11 @@ public class OrganizationController {
     }
 
     public record AcceptRequest(@NotBlank @Size(min = 32, max = 512) String inviteToken) {
+    }
+
+    public record PasswordRequest(
+            @NotBlank
+            @CodePointSize(min = StaffCredentials.PASSWORD_MIN_CODE_POINTS, max = StaffCredentials.PASSWORD_MAX_CODE_POINTS)
+            String password) {
     }
 }

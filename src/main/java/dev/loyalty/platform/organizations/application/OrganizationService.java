@@ -12,10 +12,12 @@ import dev.loyalty.platform.identity.application.AdminAuthorization;
 import dev.loyalty.platform.identity.application.StaffPrincipal;
 import dev.loyalty.platform.identity.application.StaffPrincipalResolver;
 import dev.loyalty.platform.identity.domain.OpaqueTokens;
+import dev.loyalty.platform.identity.domain.StaffCredentials;
 import dev.loyalty.platform.infrastructure.audit.AuditWriter;
 import dev.loyalty.platform.organizations.domain.OrganizationRules;
 import dev.loyalty.platform.shared.DomainFailure;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,6 +28,7 @@ public class OrganizationService implements RoleReader, LocationStatusReader {
     private final AuditWriter audit;
     private final StaffPrincipalResolver sessions;
     private final AdminAuthorization authorization;
+    private final PasswordEncoder passwordEncoder;
     private final Clock clock;
 
     public OrganizationService(
@@ -33,11 +36,13 @@ public class OrganizationService implements RoleReader, LocationStatusReader {
             AuditWriter audit,
             StaffPrincipalResolver sessions,
             AdminAuthorization authorization,
+            PasswordEncoder passwordEncoder,
             Clock clock) {
         this.jdbc = jdbc;
         this.audit = audit;
         this.sessions = sessions;
         this.authorization = authorization;
+        this.passwordEncoder = passwordEncoder;
         this.clock = clock;
     }
 
@@ -340,6 +345,10 @@ public class OrganizationService implements RoleReader, LocationStatusReader {
                 throw DomainFailure.of(409, "STATE_CONFLICT", "Location is not assignable");
             }
         }
+        // The acceptor is the role subject, granted_by, and accepted_by. One row covers every
+        // staff-user foreign key written below. It is taken before staff_role so password reset,
+        // which locks the user and then the role, cannot deadlock with this transaction.
+        lockStaffUser(live.staffUserId());
         jdbc.sql("""
                 insert into organizations.staff_role
                     (organization_id, staff_user_id, role, status, granted_by_user_id)
@@ -533,6 +542,71 @@ public class OrganizationService implements RoleReader, LocationStatusReader {
         audit.append(organizationId, live.staffUserId(), "ASSIGNMENT_DEACTIVATED", "LOCATION_ASSIGNMENT", locationId, UUID.randomUUID(), staffUserId);
     }
 
+    /**
+     * Replaces the global password of a staff account that belongs only to this organization.
+     *
+     * <p>The account is global, so an organization administrator may change it only when every
+     * active role and active location assignment is inside this organization and the account has
+     * no active platform role. Otherwise the method refuses and leaves the hash, sessions, and
+     * browser rows untouched. The organization row is locked first, then {@code identity.staff_user}
+     * {@code FOR UPDATE}, then that user's role, assignment, and platform-role rows in key order.
+     * A concurrent role insert also references the user row, so it cannot commit between this check
+     * and the hash update. Invitation acceptance takes the same user lock before it writes
+     * {@code staff_role}. This does not lock every organization the user might later join.
+     *
+     * <p>Requires the organization admin grant. Does not create a role, does not accept a phone as
+     * proof, and does not return the password. When the reset is allowed, live sessions of that
+     * account are revoked in the same transaction.
+     */
+    @Transactional
+    public void replacePassword(
+            StaffPrincipal principal,
+            UUID organizationId,
+            UUID staffUserId,
+            String password,
+            String grantToken) {
+        StaffPrincipal live = requireOrgAdmin(principal, organizationId, grantToken);
+        StaffCredentials.requireNewPassword(password);
+        Optional<UUID> account = jdbc.sql("""
+                select id from identity.staff_user where id = :id for update
+                """)
+                .param("id", staffUserId)
+                .query(UUID.class)
+                .optional();
+        if (account.isEmpty()) {
+            throw DomainFailure.of(404, "NOT_FOUND", "Resource was not found");
+        }
+        requireExclusiveOrganization(organizationId, staffUserId);
+        jdbc.sql("""
+                update identity.staff_user
+                set password_hash = :passwordHash,
+                    password_changed_at = clock_timestamp(),
+                    failed_login_count = 0,
+                    locked_until = null,
+                    updated_at = clock_timestamp()
+                where id = :id
+                """)
+                .param("passwordHash", passwordEncoder.encode(password))
+                .param("id", staffUserId)
+                .update();
+        jdbc.sql("""
+                update identity.admin_grant
+                set revoked_at = coalesce(revoked_at, clock_timestamp())
+                where revoked_at is null
+                  and staff_session_id in (select id from identity.staff_session where staff_user_id = :id)
+                """)
+                .param("id", staffUserId)
+                .update();
+        jdbc.sql("""
+                update identity.staff_session
+                set revoked_at = coalesce(revoked_at, clock_timestamp())
+                where staff_user_id = :id and revoked_at is null
+                """)
+                .param("id", staffUserId)
+                .update();
+        audit.append(organizationId, live.staffUserId(), "STAFF_PASSWORD_RESET", "STAFF_USER", staffUserId, UUID.randomUUID());
+    }
+
     @Override
     public boolean hasActiveAdmin(UUID organizationId, UUID staffUserId) {
         return hasRole(organizationId, staffUserId, "ADMIN");
@@ -566,6 +640,52 @@ public class OrganizationService implements RoleReader, LocationStatusReader {
                 .param("locationId", locationId)
                 .query(String.class)
                 .optional();
+    }
+
+    /**
+     * Locks this user's active-right rows. No active role in this organization is not-found.
+     * An active role, assignment, or platform privilege outside this organization is access denied.
+     * The denial does not name the other tenant. The caller has not written the password yet, so
+     * the exception rolls the transaction back with no hash or session change.
+     */
+    private void requireExclusiveOrganization(UUID organizationId, UUID staffUserId) {
+        java.util.List<UUID> roles = jdbc.sql("""
+                select organization_id
+                from organizations.staff_role
+                where staff_user_id = :staffUserId and status = 'ACTIVE'
+                order by organization_id, role
+                for update
+                """)
+                .param("staffUserId", staffUserId)
+                .query(UUID.class)
+                .list();
+        java.util.List<UUID> assignments = jdbc.sql("""
+                select organization_id
+                from organizations.location_assignment
+                where staff_user_id = :staffUserId and status = 'ACTIVE'
+                order by organization_id, location_id
+                for update
+                """)
+                .param("staffUserId", staffUserId)
+                .query(UUID.class)
+                .list();
+        Optional<String> platform = jdbc.sql("""
+                select status from identity.platform_role
+                where staff_user_id = :staffUserId
+                for update
+                """)
+                .param("staffUserId", staffUserId)
+                .query(String.class)
+                .optional();
+        if (roles.stream().noneMatch(organizationId::equals)) {
+            throw DomainFailure.of(404, "NOT_FOUND", "Resource was not found");
+        }
+        boolean elsewhere = roles.stream().anyMatch(id -> !organizationId.equals(id))
+                || assignments.stream().anyMatch(id -> !organizationId.equals(id));
+        boolean platformPrivileged = platform.isPresent() && "ACTIVE".equals(platform.get());
+        if (elsewhere || platformPrivileged) {
+            throw DomainFailure.of(403, "ACCESS_DENIED", "Access denied");
+        }
     }
 
     private boolean hasRole(UUID organizationId, UUID staffUserId, String role) {
@@ -623,6 +743,16 @@ public class OrganizationService implements RoleReader, LocationStatusReader {
     private void requireApproved(UUID organizationId) {
         if (!"APPROVED".equals(readOrganization(organizationId).approvalStatus())) {
             throw DomainFailure.of(403, "ORGANIZATION_NOT_APPROVED", "Organization is not approved");
+        }
+    }
+
+    private void lockStaffUser(UUID staffUserId) {
+        if (jdbc.sql("select id from identity.staff_user where id = :id for update")
+                .param("id", staffUserId)
+                .query(UUID.class)
+                .optional()
+                .isEmpty()) {
+            throw DomainFailure.of(401, "UNAUTHENTICATED", "Authentication is required");
         }
     }
 

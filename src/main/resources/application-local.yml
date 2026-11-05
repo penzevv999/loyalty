@@ -21,6 +21,9 @@ loyalty:
         enabled: false
     cookie-secure: false
     phone-key: "ERERERERERERERERERERERERERERERERERERERERERE="
+  staff:
+    browser:
+      cookie-secure: false
 
 spring:
   datasource:

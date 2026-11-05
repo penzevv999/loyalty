@@ -20,12 +20,12 @@ class SchemaStructureIT extends Pr002ApiTest {
     void db01AndDb08FlywayAppliesV1ThenV2WithoutRewritingV1() throws Exception {
         Integer history = jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class);
         Integer success = jdbc.queryForObject("select count(*) from flyway_schema_history where success", Integer.class);
-        assertThat(history).isEqualTo(7);
-        assertThat(success).isEqualTo(7);
+        assertThat(history).isEqualTo(8);
+        assertThat(success).isEqualTo(8);
         assertThat(jdbc.queryForList("select version from flyway_schema_history order by installed_rank", String.class))
-                .containsExactly("1", "2", "3", "4", "5", "6", "7");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
         flyway.migrate();
-        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(7);
+        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(8);
 
         String v1 = Files.readString(Path.of("src/main/resources/db/migration/V1__bootstrap.sql"));
         assertThat(v1).contains("CREATE SCHEMA IF NOT EXISTS infrastructure");
@@ -39,7 +39,8 @@ class SchemaStructureIT extends Pr002ApiTest {
                         "V4__loyalty_engine.sql",
                         "V5__identity_membership_security.sql",
                         "V6__customer_registration_session.sql",
-                        "V7__customer_qr_presentation.sql");
+                        "V7__customer_qr_presentation.sql",
+                        "V8__staff_browser_session.sql");
     }
 
     @Test
@@ -68,6 +69,7 @@ class SchemaStructureIT extends Pr002ApiTest {
                 "identity.membership_credential",
                 "identity.mfa_totp",
                 "identity.platform_role",
+                "identity.staff_browser_session",
                 "identity.staff_session",
                 "identity.staff_user",
                 "infrastructure.audit_event",

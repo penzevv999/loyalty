@@ -83,7 +83,7 @@ Organization, location, membership и role читаются без `FOR SHARE` /
 
 Приём требует флаг `loyalty.staff.qr-scan.enabled`, живую `StaffSession`, активную роль `BARISTA` и активное назначение на location этой же organization. Чужая organization получает тот же `QR_REJECTED`, что и неизвестный код, без идентификатора membership. Телефон и сырой payload в ответ не входят.
 
-Пока scanner выключен, `GET /staff/qr` и verify отвечают 404. В браузере нет формы входа сотрудника: страница открывается только с bearer `StaffSession`. Это не готовое рабочее место бариста.
+Пока scanner выключен, `GET /staff/qr`, verify и scan отвечают 404. Браузерный вход бариста описан отдельно: [staff-browser](staff-browser.md). Страница сканера шлёт payload на `POST /staff/qr/scan` с cookie. Bearer `POST /staff/qr/verify` остаётся прежним контрактом.
 
 ## Ошибки
 

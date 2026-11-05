@@ -11,9 +11,13 @@
   var submit = document.getElementById('qr-submit');
   var result = document.getElementById('qr-result');
   var next = document.getElementById('qr-next');
+  if (!start || !submit || !manual) {
+    return;
+  }
   var stream = null;
   var timer = 0;
   var busy = false;
+  var stopped = false;
   var detector = null;
 
   function text(name) {
@@ -74,8 +78,13 @@
     }
   }
 
+  function csrfToken() {
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? (meta.getAttribute('content') || '') : '';
+  }
+
   function submitPayload(payload) {
-    if (busy) {
+    if (busy || stopped) {
       return;
     }
     var value = (payload || '').trim();
@@ -86,13 +95,20 @@
     busy = true;
     stopCamera();
     var locationSelect = document.getElementById('qr-location');
-    var locationId = locationSelect ? locationSelect.value : '';
-    fetch('/staff/qr/verify', {
+    var body = { payload: value };
+    if (locationSelect && locationSelect.value) {
+      body.locationId = locationSelect.value;
+    }
+    fetch('/staff/qr/scan', {
       method: 'POST',
       credentials: 'same-origin',
       cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify({ payload: value, locationId: locationId })
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'X-CSRF-TOKEN': csrfToken()
+      },
+      body: JSON.stringify(body)
     }).then(function (response) {
       return response.json().then(function (body) {
         return { ok: response.ok, status: response.status, body: body || {} };
@@ -101,12 +117,20 @@
       });
     }).then(function (outcome) {
       var code = outcome.body.code || '';
+      if (outcome.status === 401) {
+        stopped = true;
+        show(text('data-session-ended'));
+        window.location.assign('/staff/login');
+        return;
+      }
       if (outcome.ok && outcome.body.identified) {
         show(text('data-success') + ' ' + text('data-organization-label') + ': ' + (outcome.body.organizationName || '')
           + '. ' + text('data-membership-label') + ': ' + (outcome.body.membershipId || ''));
         return;
       }
-      if (code === 'QR_EXPIRED') {
+      if (code === 'LOCATION_REQUIRED') {
+        show(text('data-location-required'));
+      } else if (code === 'QR_EXPIRED') {
         show(text('data-expired'));
       } else if (code === 'QR_CONSUMED') {
         show(text('data-consumed'));
@@ -123,7 +147,9 @@
       show(text('data-rejected'));
     }).finally(function () {
       busy = false;
-      next.hidden = false;
+      if (!stopped) {
+        next.hidden = false;
+      }
     });
   }
 

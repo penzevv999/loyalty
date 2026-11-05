@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title th:text="${ui.title}"></title>
+    <meta name="csrf-token" th:if="${csrf != null}" th:content="${csrf.token}">
     <style>
         :root { color-scheme: light; }
         * { box-sizing: border-box; }
@@ -16,7 +17,7 @@
             font: 16px/1.45 "Avenir Next", "Segoe UI", sans-serif;
         }
         main {
-            width: min(420px, calc(100% - 24px));
+            width: min(640px, calc(100% - 24px));
             margin: 16px auto;
             padding: 16px;
             background: #FBF9F5;
@@ -34,7 +35,9 @@
             border-radius: 12px;
             font: inherit;
         }
-        button {
+        button, a.action {
+            display: block;
+            min-height: 48px;
             margin-top: 12px;
             padding: 12px 16px;
             border: 0;
@@ -42,29 +45,39 @@
             background: #272622;
             color: #FBF9F5;
             font: inherit;
+            text-align: center;
+            text-decoration: none;
         }
+        a.quiet, button.quiet { background: transparent; color: #292622; border: 1px solid #E4DED3; }
         button[hidden], video[hidden] { display: none; }
         .result { min-height: 1.4em; font-weight: 650; }
     </style>
 </head>
 <body>
 <main id="staff-qr"
-      th:attr="data-success=${ui.success},data-rejected=${ui.rejected},data-expired=${ui.expired},data-consumed=${ui.consumed},data-revoked=${ui.revoked},data-inactive=${ui.inactive},data-disabled=${ui.disabled},data-camera=${ui.cameraUnavailable},data-organization-label=${ui.organizationLabel},data-membership-label=${ui.membershipLabel}">
+      th:attr="data-success=${ui.success},data-rejected=${ui.rejected},data-expired=${ui.expired},data-consumed=${ui.consumed},data-revoked=${ui.revoked},data-inactive=${ui.inactive},data-disabled=${ui.disabled},data-camera=${ui.cameraUnavailable},data-organization-label=${ui.organizationLabel},data-membership-label=${ui.membershipLabel},data-session-ended=${ui.sessionEnded},data-location-required=${browser.chooseLocation}">
     <h1 th:text="${ui.title}"></h1>
     <p th:text="${ui.lead}"></p>
-    <label th:text="${ui.locationLabel}"></label>
-    <select id="qr-location">
+    <a class="action quiet" th:if="${browserEnabled}" href="/staff/workspace" th:text="${ui.back}">К смене</a>
+    <p class="result" th:if="${browserSession and selectedPlace == null}" th:text="${browser.chooseLocation}">Выберите точку</p>
+    <p th:if="${selectedPlace != null}" th:text="|${ui.locationLabel}: ${selectedPlace.organizationName} · ${selectedPlace.locationName}|">Точка</p>
+    <label th:if="${!browserSession}" th:text="${ui.locationLabel}"></label>
+    <select id="qr-location" th:if="${!browserSession}">
         <option th:each="location : ${locations}" th:value="${location.id}" th:text="${location.label}"></option>
     </select>
-    <button id="qr-start" type="button" th:text="${ui.startCamera}"></button>
+    <button id="qr-start" type="button" th:if="${!browserSession or selectedPlace != null}" th:text="${ui.startCamera}"></button>
     <button id="qr-stop" type="button" hidden th:text="${ui.stopCamera}"></button>
     <video id="qr-camera" hidden autoplay playsinline muted></video>
     <canvas id="qr-frame" hidden></canvas>
-    <label th:text="${ui.manualLabel}"></label>
-    <input id="qr-manual" type="text" autocomplete="off" spellcheck="false" th:attr="aria-label=${ui.manualLabel}">
-    <button id="qr-submit" type="button" th:text="${ui.manualSubmit}"></button>
+    <label th:if="${!browserSession or selectedPlace != null}" th:text="${ui.manualLabel}"></label>
+    <input id="qr-manual" th:if="${!browserSession or selectedPlace != null}" type="text" autocomplete="off" spellcheck="false" th:attr="aria-label=${ui.manualLabel}">
+    <button id="qr-submit" type="button" th:if="${!browserSession or selectedPlace != null}" th:text="${ui.manualSubmit}"></button>
     <p id="qr-result" class="result"></p>
     <button id="qr-next" type="button" hidden th:text="${ui.next}"></button>
+    <form th:if="${browserEnabled}" method="post" action="/staff/logout">
+        <input type="hidden" th:if="${csrf != null}" th:name="${csrf.parameterName}" th:value="${csrf.token}">
+        <button class="quiet" type="submit" th:text="${ui.logout}">Выйти</button>
+    </form>
 </main>
 <script src="/assets/jsQR.js"></script>
 <script src="/assets/staff-qr.js"></script>
