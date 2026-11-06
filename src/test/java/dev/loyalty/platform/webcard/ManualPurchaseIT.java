@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -19,6 +20,7 @@ import jakarta.servlet.http.Cookie;
 import dev.loyalty.platform.customer.CustomerCookies;
 import dev.loyalty.platform.identity.domain.OpaqueTokens;
 import dev.loyalty.platform.purchase.ManualPurchaseService;
+import dev.loyalty.platform.shared.DomainFailure;
 import dev.loyalty.platform.staffbrowser.StaffBrowserCookies;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -559,6 +561,334 @@ class ManualPurchaseIT {
             frequencyPool.shutdownNow();
         }
         assertThat(operations(frequency)).isEqualTo(1);
+    }
+
+    @Test
+    void cancelAfterBindingPreventsTheCoreCommit() throws Exception {
+        Shop shop = shop("Отмена раньше Core");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 500_000, 500_000, "0 seconds");
+        Cookie session = ready(shop);
+        UUID authorization = authorization(scan(session, qr(register(shop, "+79990003301"))));
+        int ledgerBefore = ledger(shop);
+        int outboxBefore = outbox();
+        try {
+            ManualPurchaseService.runAfterNextBinding(() -> cancelNow(session, authorization));
+            MvcResult continued = postPurchase(session, authorization, "150.00", "cancel-wins");
+            assertThat(continued.getResponse().getStatus()).isEqualTo(409);
+            assertThat(continued.getResponse().getContentAsString()).contains("PURCHASE_CLOSED");
+        } finally {
+            ManualPurchaseService.clearRaceHooks();
+        }
+        assertThat(authorizationStatus(authorization)).isEqualTo("CANCELLED");
+        assertThat(operations(shop)).isZero();
+        assertThat(ledger(shop)).isEqualTo(ledgerBefore);
+        assertThat(outbox()).isEqualTo(outboxBefore);
+    }
+
+    @Test
+    void confirmLockKeepsCancelFromHidingTheAccrual() throws Exception {
+        Shop shop = shop("Подтверждение раньше отмены");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 500_000, 500_000, "0 seconds");
+        Cookie session = ready(shop);
+        UUID authorization = authorization(scan(session, qr(register(shop, "+79990003302"))));
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            ManualPurchaseService.runBeforeNextCore(() -> {
+                holding.countDown();
+                await(release);
+            });
+            Future<MvcResult> confirm = pool.submit(() -> postPurchase(session, authorization, "150.00", "confirm-wins"));
+            assertThat(holding.await(15, TimeUnit.SECONDS)).isTrue();
+            Future<MvcResult> cancel = pool.submit(() -> postCancel(session, authorization));
+            Thread.sleep(300);
+            assertThat(cancel.isDone()).isFalse();
+            release.countDown();
+            MvcResult confirmed = confirm.get(20, TimeUnit.SECONDS);
+            MvcResult cancelled = cancel.get(20, TimeUnit.SECONDS);
+            assertThat(confirmed.getResponse().getStatus()).isEqualTo(200);
+            assertThat(confirmed.getResponse().getContentAsString()).contains("\"replayed\":false");
+            assertThat(cancelled.getResponse().getStatus()).isEqualTo(200);
+            assertThat(cancelled.getResponse().getContentAsString()).contains(operationId(authorization).toString());
+            assertThat(operations(shop)).isEqualTo(1);
+            assertThat(authorizationStatus(authorization)).isEqualTo("COMPLETED");
+        } finally {
+            release.countDown();
+            ManualPurchaseService.clearRaceHooks();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void cancelAfterFailedFinalizationKeepsTheCommittedOperation() throws Exception {
+        Shop shop = shop("Отмена после сбоя");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 20_000, 20_000, "0 seconds");
+        Joined member = register(shop, "+79990003303");
+        Cookie session = ready(shop);
+        UUID authorization = authorization(scan(session, qr(member)));
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            ManualPurchaseService.failNextFinalization();
+            ManualPurchaseService.runBeforeNextCore(() -> {
+                holding.countDown();
+                await(release);
+            });
+            Future<MvcResult> confirm = pool.submit(() -> postPurchase(session, authorization, "150.00", "finalize-fails"));
+            assertThat(holding.await(15, TimeUnit.SECONDS)).isTrue();
+            Future<MvcResult> cancel = pool.submit(() -> postCancel(session, authorization));
+            Thread.sleep(300);
+            assertThat(cancel.isDone()).isFalse();
+            release.countDown();
+            assertThat(confirm.get(20, TimeUnit.SECONDS).getResponse().getStatus()).isEqualTo(503);
+            String cancelled = cancel.get(20, TimeUnit.SECONDS).getResponse().getContentAsString();
+            UUID operation = operationId(authorization);
+            assertThat(cancelled).contains(operation.toString());
+        } finally {
+            release.countDown();
+            ManualPurchaseService.clearFinalizationFault();
+            ManualPurchaseService.clearRaceHooks();
+            pool.shutdownNow();
+        }
+        purchases.reconcileOutstanding();
+        assertThat(authorizationStatus(authorization)).isEqualTo("COMPLETED");
+        assertThat(operations(shop)).isEqualTo(1);
+        assertThat(operationGross(shop)).isEqualTo(15_000);
+        Cookie colleague = ready(colleague(shop));
+        UUID followUp = authorization(scan(colleague, qr(member)));
+        assertThat(confirm(colleague, followUp, "150.00", "after-failed-finalization")).contains("LIMIT_EXCEEDED");
+        assertThat(operations(shop)).isEqualTo(1);
+    }
+
+    @Test
+    void clearedBindingDoesNotCallCore() throws Exception {
+        Shop shop = shop("Пустая привязка");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 500_000, 500_000, "0 seconds");
+        Cookie session = ready(shop);
+        UUID authorization = authorization(scan(session, qr(register(shop, "+79990003304"))));
+        try {
+            ManualPurchaseService.runAfterNextBinding(() -> jdbc.update("""
+                    update loyalty.purchase_authorization
+                    set idempotency_key = null, request_hash = null, gross_kopeks = null
+                    where id = ?
+                    """, authorization));
+            MvcResult continued = postPurchase(session, authorization, "150.00", "binding-cleared");
+            assertThat(continued.getResponse().getStatus()).isEqualTo(409);
+            assertThat(continued.getResponse().getContentAsString()).contains("PURCHASE_CLOSED");
+        } finally {
+            ManualPurchaseService.clearRaceHooks();
+        }
+        assertThat(operations(shop)).isZero();
+        assertThat(authorizationStatus(authorization)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void abandonedReservationIsReleasedAfterRestart() throws Exception {
+        Shop shop = shop("Брошенный резерв");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 20_000, 500_000, "0 seconds");
+        Cookie session = ready(shop);
+        UUID authorization = authorization(scan(session, qr(register(shop, "+79990003305"))));
+        try {
+            ManualPurchaseService.runAfterNextBinding(() -> {
+                throw DomainFailure.of(503, "SERVICE_UNAVAILABLE", "Dependency unavailable");
+            });
+            assertThat(postPurchase(session, authorization, "150.00", "abandoned").getResponse().getStatus()).isEqualTo(503);
+        } finally {
+            ManualPurchaseService.clearRaceHooks();
+        }
+        assertThat(operations(shop)).isZero();
+        assertThat(authorizationStatus(authorization)).isEqualTo("ACTIVE");
+        jdbc.update("update identity.staff_session set revoked_at = clock_timestamp() where staff_user_id = ?", shop.staffId);
+        backdate(authorization);
+        purchases.reconcileOutstanding();
+        assertThat(authorizationStatus(authorization)).isEqualTo("EXPIRED");
+        assertThat(storedGross(authorization)).isNull();
+        Cookie again = ready(shop);
+        UUID followUp = authorization(scan(again, qr(register(shop, "+79990003306"))));
+        assertThat(confirm(again, followUp, "150.00", "after-release")).contains("\"replayed\":false");
+        assertThat(operations(shop)).isEqualTo(1);
+    }
+
+    @Test
+    void cleanupKeepsACommittedOperationThatWasNotFinalized() throws Exception {
+        Shop shop = shop("Резерв с операцией");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 20_000, 20_000, "1 hour");
+        Joined member = register(shop, "+79990003307");
+        Cookie session = ready(shop);
+        UUID authorization = authorization(scan(session, qr(member)));
+        partial(session, authorization, "150.00", "cleanup-keeps");
+        backdate(authorization);
+        purchases.reconcileOutstanding();
+        purchases.settleReservation(authorization);
+        assertThat(authorizationStatus(authorization)).isEqualTo("COMPLETED");
+        assertThat(operationGross(shop)).isEqualTo(15_000);
+        Cookie colleague = ready(colleague(shop));
+        UUID followUp = authorization(scan(colleague, qr(member)));
+        assertThat(confirm(colleague, followUp, "10.00", "cleanup-follow")).contains("LIMIT_EXCEEDED");
+        assertThat(operations(shop)).isEqualTo(1);
+    }
+
+    @Test
+    void cleanupWaitsUntilTheInFlightCoreDecides() throws Exception {
+        Shop shop = shop("Очистка ждёт Core");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 500_000, 500_000, "0 seconds");
+        Cookie session = ready(shop);
+        UUID authorization = authorization(scan(session, qr(register(shop, "+79990003308"))));
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            ManualPurchaseService.runBeforeNextCore(() -> {
+                holding.countDown();
+                await(release);
+            });
+            Future<MvcResult> confirm = pool.submit(() -> postPurchase(session, authorization, "40.00", "inflight"));
+            assertThat(holding.await(15, TimeUnit.SECONDS)).isTrue();
+            Future<Void> cleanup = pool.submit(() -> {
+                purchases.settleReservation(authorization);
+                return null;
+            });
+            Thread.sleep(300);
+            assertThat(cleanup.isDone()).isFalse();
+            assertThat(authorizationStatus(authorization)).isEqualTo("ACTIVE");
+            release.countDown();
+            assertThat(confirm.get(20, TimeUnit.SECONDS).getResponse().getStatus()).isEqualTo(200);
+            cleanup.get(20, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            ManualPurchaseService.clearRaceHooks();
+            pool.shutdownNow();
+        }
+        assertThat(authorizationStatus(authorization)).isEqualTo("COMPLETED");
+        assertThat(operations(shop)).isEqualTo(1);
+        assertThat(ledger(shop)).isEqualTo(1);
+    }
+
+    @Test
+    void expiredReservationDoesNotBlockTheNextOrganizationDay() throws Exception {
+        Shop shop = shop("Следующие сутки");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 20_000, 500_000, "0 seconds");
+        assertThat(jdbc.queryForObject(
+                "select timezone_id from organizations.organization where id = ?",
+                String.class, shop.organizationId)).isEqualTo("Europe/Moscow");
+        Cookie session = ready(shop);
+        UUID authorization = authorization(scan(session, qr(register(shop, "+79990003309"))));
+        try {
+            ManualPurchaseService.runAfterNextBinding(() -> {
+                throw DomainFailure.of(503, "SERVICE_UNAVAILABLE", "Dependency unavailable");
+            });
+            assertThat(postPurchase(session, authorization, "150.00", "yesterday").getResponse().getStatus()).isEqualTo(503);
+        } finally {
+            ManualPurchaseService.clearRaceHooks();
+        }
+        backdate(authorization);
+        purchases.reconcileOutstanding();
+        assertThat(storedGross(authorization)).isNull();
+        UUID followUp = authorization(scan(session, qr(register(shop, "+79990003310"))));
+        assertThat(confirm(session, followUp, "100.00", "next-day")).contains("\"replayed\":false");
+        assertThat(operationGross(shop)).isEqualTo(10_000);
+    }
+
+    @Test
+    void repeatedRecoveryDoesNotDuplicateOrReviveAReservation() throws Exception {
+        Shop shop = shop("Повторное восстановление");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 500_000, 500_000, "0 seconds");
+        Cookie session = ready(shop);
+        UUID committed = authorization(scan(session, qr(register(shop, "+79990003311"))));
+        partial(session, committed, "10.00", "repeat-committed");
+        assertThat(purchases.reconcileOutstanding()).isPositive();
+        assertThat(purchases.reconcileOutstanding()).isZero();
+        assertThat(purchases.reconcileOutstanding()).isZero();
+        assertThat(operations(shop)).isEqualTo(1);
+        assertThat(authorizationStatus(committed)).isEqualTo("COMPLETED");
+
+        UUID abandoned = authorization(scan(session, qr(register(shop, "+79990003312"))));
+        try {
+            ManualPurchaseService.runAfterNextBinding(() -> {
+                throw DomainFailure.of(503, "SERVICE_UNAVAILABLE", "Dependency unavailable");
+            });
+            postPurchase(session, abandoned, "10.00", "repeat-abandoned");
+        } finally {
+            ManualPurchaseService.clearRaceHooks();
+        }
+        backdate(abandoned);
+        purchases.reconcileOutstanding();
+        purchases.reconcileOutstanding();
+        assertThat(authorizationStatus(abandoned)).isEqualTo("EXPIRED");
+        UUID next = authorization(scan(session, qr(register(shop, "+79990003313"))));
+        assertThat(confirm(session, next, "10.00", "repeat-next")).contains("\"replayed\":false");
+        assertThat(operations(shop)).isEqualTo(2);
+        assertThat(authorizationStatus(abandoned)).isEqualTo("EXPIRED");
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(15, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("timed out waiting for the race latch");
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private void cancelNow(Cookie session, UUID authorization) {
+        try {
+            MvcResult cancelled = postCancel(session, authorization);
+            if (cancelled.getResponse().getStatus() != 200) {
+                throw new IllegalStateException("cancel status " + cancelled.getResponse().getStatus());
+            }
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private MvcResult postPurchase(Cookie session, UUID authorization, String amount, String key) throws Exception {
+        MvcResult scanner = mvc.perform(get("/staff/qr").cookie(session)).andReturn();
+        return mvc.perform(post("/staff/purchases")
+                        .cookie(session, csrfCookie(scanner))
+                        .header("X-CSRF-TOKEN", csrfValue(scanner))
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(authorization, amount)))
+                .andReturn();
+    }
+
+    private MvcResult postCancel(Cookie session, UUID authorization) throws Exception {
+        MvcResult scanner = mvc.perform(get("/staff/qr").cookie(session)).andReturn();
+        return mvc.perform(post("/staff/purchases/cancel")
+                        .cookie(session, csrfCookie(scanner))
+                        .header("X-CSRF-TOKEN", csrfValue(scanner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"authorizationId\":\"" + authorization + "\"}"))
+                .andReturn();
+    }
+
+    private void backdate(UUID authorization) {
+        jdbc.update("""
+                update loyalty.purchase_authorization a
+                set created_at = v.ts,
+                    expires_at = v.ts + interval '5 minutes'
+                from (select clock_timestamp() - interval '2 days' as ts) v
+                where a.id = ?
+                """, authorization);
+    }
+
+    private Long storedGross(UUID authorization) {
+        return jdbc.queryForObject(
+                "select gross_kopeks from loyalty.purchase_authorization where id = ?",
+                Long.class, authorization);
     }
 
     private Cookie ready(Shop shop) throws Exception {

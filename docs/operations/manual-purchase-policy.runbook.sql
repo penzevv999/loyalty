@@ -53,6 +53,20 @@ INSERT INTO loyalty.manual_purchase_policy (
 -- A 503 after a committed operation is not a license to enter the purchase again as new.
 -- The next quota check includes that operation. A lock timeout must not be retried with
 -- a new authorization for the same receipt until the first outcome is known.
+--
+-- Cancel and confirm share the purchase_authorization row lock. Confirm rechecks
+-- ACTIVE, expiry, ownership, location and the stored key, hash and amount after that
+-- lock and holds it across the Core commit. A cancel that committed CANCELLED first
+-- cannot be followed by a Core accrual. A Core commit that landed first is returned
+-- by cancel; cancel does not report a purchase that was cancelled without an accrual.
+--
+-- An ACTIVE amount with no Core operation is a temporary reservation. It counts toward
+-- the daily cap only while expires_at is still in the future. Startup recovery and the
+-- quota check expire such a row once Core can no longer commit it. Logout, a revoked
+-- StaffSession and a process restart do not keep that reservation. A committed
+-- operation is not released and is not moved into a later organization-local day.
+-- Cleanup does not write the ledger. Do not hide an abandoned reservation with a
+-- quota filter alone while a confirm can still commit it.
 
 -- UPDATE loyalty.manual_purchase_policy
 -- SET max_check_kopeks = 500000,
