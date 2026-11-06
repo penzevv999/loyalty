@@ -187,6 +187,29 @@
     next.hidden = true;
     show('');
     start.hidden = false;
+    var purchaseForm = document.getElementById('purchase');
+    var purchaseAmount = document.getElementById('purchase-amount');
+    var purchaseMessage = document.getElementById('purchase-result');
+    var purchaseConfirm = document.getElementById('purchase-confirm');
+    var purchaseCancel = document.getElementById('purchase-cancel');
+    if (purchaseForm) {
+      purchaseForm.hidden = true;
+    }
+    if (purchaseAmount) {
+      purchaseAmount.value = '';
+    }
+    if (purchaseMessage) {
+      purchaseMessage.textContent = '';
+    }
+    if (purchaseConfirm) {
+      purchaseConfirm.disabled = false;
+    }
+    if (purchaseCancel) {
+      purchaseCancel.disabled = false;
+    }
+    if (next.getAttribute('data-scan-label')) {
+      next.textContent = next.getAttribute('data-scan-label');
+    }
   });
 
   var purchase = document.getElementById('purchase');
@@ -204,6 +227,14 @@
   var authorizationId = '';
   var idempotencyKey = '';
   var clock = 0;
+  if (!next.getAttribute('data-scan-label')) {
+    next.setAttribute('data-scan-label', next.textContent);
+  }
+  next.addEventListener('click', function () {
+    authorizationId = '';
+    idempotencyKey = '';
+    window.clearInterval(clock);
+  });
 
   function storageKey(id) {
     return 'purchase-key:' + id;
@@ -217,14 +248,33 @@
     }
   }
 
+  function accrualText(body) {
+    var accrual = body.pointsEarned != null
+      ? text('data-points-result') + ': ' + body.pointsEarned
+      : text('data-stamps-result') + ': ' + body.stampsEarned;
+    var rubles = (Number(body.grossKopeks) / 100).toFixed(2);
+    return text('data-purchase-success') + '. '
+      + text('data-amount-result') + ': ' + rubles + '. '
+      + accrual + '. '
+      + text('data-balance-result') + ': ' + body.balance;
+  }
+
   function showPurchase(body) {
-    authorizationId = body.purchaseAuthorizationId || body.authorizationId || '';
-    if (!authorizationId) {
+    var nextId = body.purchaseAuthorizationId || body.authorizationId || '';
+    if (!nextId) {
       return;
     }
+    if (nextId !== authorizationId) {
+      amount.value = '';
+      purchaseResult.textContent = '';
+      confirm.disabled = false;
+      cancel.disabled = false;
+    }
+    authorizationId = nextId;
     rememberKey(authorizationId);
     purchase.hidden = false;
     next.hidden = true;
+    next.textContent = next.getAttribute('data-scan-label') || next.textContent;
     var seconds = body.remainingSeconds;
     if (seconds === undefined && body.purchaseExpiresAt) {
       seconds = Math.max(0, Math.floor((Date.parse(body.purchaseExpiresAt) - Date.now()) / 1000));
@@ -235,13 +285,19 @@
       seconds = Math.max(0, (seconds || 0) - 1);
       remaining.textContent = text('data-remaining').replace('{seconds}', String(seconds));
     }, 1000);
+    if (body.status === 'COMPLETED' && body.operationId) {
+      finishPurchase(accrualText(body));
+    }
   }
 
   function finishPurchase(message) {
     window.clearInterval(clock);
     purchaseResult.textContent = message;
     confirm.disabled = true;
+    cancel.disabled = true;
     sessionStorage.removeItem(storageKey(authorizationId));
+    next.textContent = text('data-next-customer');
+    next.hidden = false;
   }
 
   function purchaseMessage(outcome) {
@@ -298,30 +354,41 @@
         purchaseResult.textContent = purchaseMessage(outcome);
         return;
       }
-      var accrual = outcome.body.pointsEarned != null
-        ? text('data-points-result') + ': ' + outcome.body.pointsEarned
-        : text('data-stamps-result') + ': ' + outcome.body.stampsEarned;
-      var rubles = (Number(outcome.body.grossKopeks) / 100).toFixed(2);
-      finishPurchase(text('data-purchase-success') + '. '
-        + text('data-amount-result') + ': ' + rubles + '. '
-        + accrual + '. '
-        + text('data-balance-result') + ': ' + outcome.body.balance);
+      finishPurchase(accrualText(outcome.body));
     }).catch(function () {
       confirm.disabled = false;
       purchaseResult.textContent = text('data-purchase-rejected');
     });
   });
   cancel.addEventListener('click', function () {
-    if (!authorizationId) {
+    if (!authorizationId || cancel.disabled) {
       return;
     }
     cancel.disabled = true;
-    postPurchase('/staff/purchases/cancel', { authorizationId: authorizationId }).then(function () {
+    postPurchase('/staff/purchases/cancel', { authorizationId: authorizationId }).then(function (outcome) {
+      if (outcome.status === 401) {
+        window.location.assign('/staff/login');
+        return;
+      }
+      if (!outcome.ok) {
+        cancel.disabled = false;
+        purchaseResult.textContent = purchaseMessage(outcome);
+        return;
+      }
+      if (outcome.body && outcome.body.operationId) {
+        finishPurchase(accrualText(outcome.body));
+        return;
+      }
       purchase.hidden = true;
-      next.hidden = false;
+      amount.value = '';
+      purchaseResult.textContent = '';
       sessionStorage.removeItem(storageKey(authorizationId));
+      authorizationId = '';
+      next.textContent = next.getAttribute('data-scan-label') || next.textContent;
+      next.hidden = false;
     }).catch(function () {
       cancel.disabled = false;
+      purchaseResult.textContent = text('data-purchase-rejected');
     });
   });
 

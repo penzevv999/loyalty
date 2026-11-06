@@ -76,4 +76,9 @@ public class ManualPurchasePageCopy implements PurchasePageCopy {
     public String getPolicy() {
         return ui.getPolicy();
     }
+
+    @Override
+    public String getNextCustomer() {
+        return ui.getNextCustomer();
+    }
 }

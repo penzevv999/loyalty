@@ -57,12 +57,15 @@ public class ManualPurchaseController {
 
     @PostMapping("/staff/purchases/cancel")
     @ResponseBody
-    public ResponseEntity<Void> cancel(@RequestBody CancelRequest request, Authentication authentication) {
+    public ResponseEntity<ManualPurchaseService.Confirmed> cancel(
+            @RequestBody CancelRequest request, Authentication authentication) {
         if (request == null || request.authorizationId() == null) {
             throw DomainFailure.of(422, "VALIDATION_ERROR", "Request validation failed");
         }
-        purchases.cancel(principal(authentication), request.authorizationId());
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).build();
+        ManualPurchaseService.Confirmed committed = purchases.cancel(
+                principal(authentication), request.authorizationId());
+        ResponseEntity.BodyBuilder response = ResponseEntity.ok().cacheControl(CacheControl.noStore());
+        return committed == null ? response.build() : response.body(committed);
     }
 
     private static StaffPrincipal principal(Authentication authentication) {

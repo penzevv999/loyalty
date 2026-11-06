@@ -10,6 +10,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.sql.DataSource;
 
@@ -30,11 +31,16 @@ import org.springframework.stereotype.Service;
  * Staff-attested purchase permission and the one financial commit that spends it.
  *
  * <p>Opening an authorization joins the QR consume transaction. Confirming one does not.
- * Loyalty Core refuses an ambient transaction, so confirm holds its locks on a raw
- * connection and calls {@link LoyaltyCommandService} only after those checks. The locks
- * are {@code purchase_authorization}, {@code staff_session}, {@code staff_browser_session},
- * then {@code manual_purchase_policy}. Core then takes its own share locks. Those sets
- * do not overlap, so confirm does not invert the password-reset or eligibility order.
+ * Loyalty Core refuses an ambient transaction and commits its own. The accepted amount
+ * and the client idempotency key are stored on the authorization before that call, while
+ * this service holds {@code manual_purchase_policy} {@code FOR UPDATE}. Core then takes
+ * its own share locks. This connection does not hold {@code staff_session} across the
+ * Core call, so it does not invert the password-reset order (organization, then staff user).
+ *
+ * <p>A committed {@code loyalty.operation} whose idempotency key is the authorization id
+ * is the financial truth for quotas, frequency, cancel, and expiry. {@code COMPLETED} on
+ * the authorization is the recovered link to that operation, not the proof that the
+ * accrual happened. Pending operations count until their outcome is known.
  *
  * <p>A stamp receipt always submits {@code paidCoffeeUnits = 1}. The barista types the
  * money amount, never the number of stamps. The core applies the program threshold.
@@ -44,6 +50,20 @@ import org.springframework.stereotype.Service;
 public class ManualPurchaseService implements PurchaseScanOpener {
 
     static final int STAMP_UNITS_PER_RECEIPT = 1;
+
+    /**
+     * Test seam. The next new Core commit skips authorization finalization and leaves
+     * the committed operation in place. Production callers never set this.
+     */
+    private static final AtomicBoolean FAIL_NEXT_FINALIZATION = new AtomicBoolean();
+
+    public static void failNextFinalization() {
+        FAIL_NEXT_FINALIZATION.set(true);
+    }
+
+    public static void clearFinalizationFault() {
+        FAIL_NEXT_FINALIZATION.set(false);
+    }
 
     private final JdbcClient jdbc;
     private final DataSource dataSource;
@@ -75,12 +95,22 @@ public class ManualPurchaseService implements PurchaseScanOpener {
         if (principal == null || LocalDemoFixture.isCanonical(organizationId, membershipId)) {
             throw DomainFailure.of(403, "ACCESS_DENIED", "Access denied");
         }
+        reconcileSession(principal.sessionId());
         jdbc.sql("""
-                update loyalty.purchase_authorization
-                set status = 'EXPIRED', expired_at = clock_timestamp()
-                where staff_session_id = :session
-                  and status = 'ACTIVE'
-                  and expires_at <= clock_timestamp()
+                update loyalty.purchase_authorization a
+                set status = 'EXPIRED', expired_at = clock_timestamp(),
+                    idempotency_key = null, request_hash = null, gross_kopeks = null
+                where a.staff_session_id = :session
+                  and a.status = 'ACTIVE'
+                  and a.expires_at <= clock_timestamp()
+                  and not exists (
+                      select 1 from loyalty.operation o
+                      where o.organization_id = a.organization_id
+                        and o.idempotency_key = a.id::text
+                        and o.kind = 'PURCHASE'
+                        and o.idempotency_scope in ('PURCHASE_POINTS', 'PURCHASE_STAMPS')
+                        and o.status in ('COMPLETED', 'PENDING')
+                  )
                 """)
                 .param("session", principal.sessionId())
                 .update();
@@ -128,39 +158,37 @@ public class ManualPurchaseService implements PurchaseScanOpener {
 
     public Current current(StaffPrincipal principal) {
         requireEnabled(principal);
+        reconcileSession(principal.sessionId());
         expireIdle(principal.sessionId());
-        return jdbc.sql("""
-                select a.id, a.status, a.location_id, a.membership_id, a.expires_at,
-                       l.name as location_name, o.display_name as organization_name,
-                       greatest(0, floor(extract(epoch from (a.expires_at - clock_timestamp())))) as remaining
-                from loyalty.purchase_authorization a
-                join organizations.location l
-                  on l.organization_id = a.organization_id and l.id = a.location_id
-                join organizations.organization o on o.id = a.organization_id
-                where a.staff_session_id = :session
-                  and a.staff_user_id = :staff
-                  and a.status = 'ACTIVE'
-                """)
-                .param("session", principal.sessionId())
-                .param("staff", principal.staffUserId())
-                .query((rs, row) -> new Current(
-                        rs.getObject("id", UUID.class),
-                        rs.getString("status"),
-                        rs.getObject("location_id", UUID.class),
-                        rs.getString("location_name"),
-                        rs.getString("organization_name"),
-                        rs.getObject("membership_id", UUID.class),
-                        rs.getObject("expires_at", OffsetDateTime.class).toInstant(),
-                        rs.getLong("remaining")))
-                .optional()
-                .orElseThrow(() -> DomainFailure.of(404, "NOT_FOUND", "Purchase authorization was not found"));
+        Current active = loadCurrent(principal, "ACTIVE");
+        if (active != null) {
+            return active;
+        }
+        Current recovered = loadCurrent(principal, "COMPLETED");
+        if (recovered != null) {
+            return recovered;
+        }
+        throw DomainFailure.of(404, "NOT_FOUND", "Purchase authorization was not found");
     }
 
-    public void cancel(StaffPrincipal principal, UUID authorizationId) {
+    /**
+     * @return the committed purchase when cancel would hide it, otherwise {@code null}
+     *         after a real cancellation
+     */
+    public Confirmed cancel(StaffPrincipal principal, UUID authorizationId) {
         requireEnabled(principal);
+        reconcileAuthorization(authorizationId);
+        Confirmed committed = committedResult(principal, authorizationId);
+        if (committed != null) {
+            return committed;
+        }
+        if (operationStatus(authorizationId) != null) {
+            throw DomainFailure.of(409, "PURCHASE_BUSY", "Purchase is busy");
+        }
         int updated = jdbc.sql("""
                 update loyalty.purchase_authorization
-                set status = 'CANCELLED', cancelled_at = clock_timestamp()
+                set status = 'CANCELLED', cancelled_at = clock_timestamp(),
+                    idempotency_key = null, request_hash = null, gross_kopeks = null
                 where id = :id
                   and staff_session_id = :session
                   and staff_user_id = :staff
@@ -182,14 +210,15 @@ public class ManualPurchaseService implements PurchaseScanOpener {
                 .query(UUID.class)
                 .single();
         audit(organizationId, principal.staffUserId(), "PURCHASE_CANCELLED", authorizationId, "{}");
+        return null;
     }
 
     /**
      * Checks the live session, the saved location, the authorization binding, the organization
      * policy, and the idempotency key, then calls exactly one Loyalty Core command.
-     * A correctable refusal leaves the authorization ACTIVE. A committed accrual is stored as
-     * COMPLETED in this connection only after Core returns. The same key and amount replay
-     * the stored result. A different amount with that key conflicts.
+     * The accepted amount is committed on the authorization before Core runs. Quotas count
+     * committed and pending Core operations even when this row is not {@code COMPLETED} yet.
+     * The same key and amount restore the original operation. A different amount conflicts.
      */
     public Confirmed confirm(StaffPrincipal principal, UUID authorizationId, String amount, boolean confirmed, String idempotencyKey) {
         requireEnabled(principal);
@@ -199,48 +228,89 @@ public class ManualPurchaseService implements PurchaseScanOpener {
         checkKey(idempotencyKey);
         long kopeks = ReceiptAmount.kopeks(amount);
         byte[] hash = requestHash(idempotencyKey, kopeks);
-        try (Connection connection = dataSource.getConnection()) {
-            connection.setAutoCommit(false);
+        reconcileAuthorization(authorizationId);
+        try (Connection gate = dataSource.getConnection()) {
+            gate.setAutoCommit(false);
             try {
-                tune(connection);
-                Auth auth = lockAuth(connection, authorizationId);
-                if (auth == null
-                        || !auth.staffSessionId.equals(principal.sessionId())
-                        || !auth.staffUserId.equals(principal.staffUserId())) {
-                    throw DomainFailure.of(404, "NOT_FOUND", "Purchase authorization was not found");
+                tune(gate);
+                Auth held = requireAuth(gate, principal, authorizationId);
+                Operation known = findOperation(gate, held);
+                if (known != null && "COMPLETED".equals(known.status)) {
+                    Confirmed restored = restore(gate, held, known, idempotencyKey, hash, kopeks);
+                    gate.commit();
+                    return restored;
                 }
-                if ("COMPLETED".equals(auth.status)) {
-                    Confirmed stored = stored(auth, hash);
-                    connection.commit();
-                    return stored;
+                if (known != null) {
+                    throw DomainFailure.of(409, "PURCHASE_BUSY", "Purchase is busy");
                 }
-                if (!"ACTIVE".equals(auth.status)) {
+                if (!"ACTIVE".equals(held.status)) {
                     throw DomainFailure.of(409, "PURCHASE_CLOSED", "Purchase authorization is closed");
                 }
-                if (LocalDemoFixture.isCanonical(auth.organizationId, auth.membershipId)) {
-                    throw DomainFailure.of(403, "ACCESS_DENIED", "Access denied");
-                }
-                Operation existing = findOperation(connection, auth);
-                if (existing == null && !auth.expiresAt.isAfter(clock(connection))) {
-                    markExpired(connection, auth.id);
-                    connection.commit();
+                if (!held.expiresAt.isAfter(clock(gate))) {
+                    if (!markExpired(gate, held.id)) {
+                        throw DomainFailure.of(409, "PURCHASE_BUSY", "Purchase is busy");
+                    }
+                    gate.commit();
                     throw DomainFailure.of(409, "PURCHASE_EXPIRED", "Purchase authorization has expired");
                 }
-                lockLiveSession(connection, principal);
-                if (existing == null) {
-                    assertSelectedLocation(connection, principal, auth.locationId);
-                    assertStillAssigned(connection, auth);
-                    lockPolicyAndLimits(connection, auth, kopeks);
-                } else if (existing.grossKopeks != kopeks || !"COMPLETED".equals(existing.status)) {
-                    throw DomainFailure.of(409, "IDEMPOTENCY_CONFLICT", "Idempotency key was reused");
+                gate.rollback();
+                gate.setAutoCommit(false);
+                tune(gate);
+                if (!lockPolicy(gate, held.organizationId)) {
+                    throw DomainFailure.of(403, "POLICY_REQUIRED", "Manual purchase policy is not configured");
                 }
-                Confirmed confirmedResult = existing == null
-                        ? commitNew(connection, auth, kopeks, idempotencyKey, hash)
-                        : finishExisting(connection, auth, existing, kopeks, idempotencyKey, hash);
-                connection.commit();
-                return confirmedResult;
+                try (Connection bind = dataSource.getConnection()) {
+                    bind.setAutoCommit(false);
+                    try {
+                        tune(bind);
+                        Auth auth = requireAuth(bind, principal, authorizationId);
+                        Operation existing = findOperation(bind, auth);
+                        if (existing != null && "COMPLETED".equals(existing.status)) {
+                            Confirmed restored = restore(bind, auth, existing, idempotencyKey, hash, kopeks);
+                            bind.commit();
+                            gate.commit();
+                            return restored;
+                        }
+                        if (existing != null) {
+                            throw DomainFailure.of(409, "PURCHASE_BUSY", "Purchase is busy");
+                        }
+                        if (!"ACTIVE".equals(auth.status)) {
+                            throw DomainFailure.of(409, "PURCHASE_CLOSED", "Purchase authorization is closed");
+                        }
+                        if (!auth.expiresAt.isAfter(clock(bind))) {
+                            if (!markExpired(bind, auth.id)) {
+                                throw DomainFailure.of(409, "PURCHASE_BUSY", "Purchase is busy");
+                            }
+                            bind.commit();
+                            gate.commit();
+                            throw DomainFailure.of(409, "PURCHASE_EXPIRED", "Purchase authorization has expired");
+                        }
+                        lockLiveSession(bind, principal);
+                        assertSelectedLocation(bind, principal, auth.locationId);
+                        assertStillAssigned(bind, auth);
+                        enforceLimits(gate, auth, kopeks);
+                        rememberPayload(bind, auth, idempotencyKey, hash, kopeks);
+                        bind.commit();
+                    } catch (RuntimeException ex) {
+                        bind.rollback();
+                        throw ex;
+                    }
+                }
+                Auth auth = requireAuth(gate, principal, authorizationId);
+                Operation existing = findOperation(gate, auth);
+                if (existing != null && "COMPLETED".equals(existing.status)) {
+                    Confirmed restored = restore(gate, auth, existing, idempotencyKey, hash, kopeks);
+                    gate.commit();
+                    return restored;
+                }
+                if (existing != null) {
+                    throw DomainFailure.of(409, "PURCHASE_BUSY", "Purchase is busy");
+                }
+                Confirmed created = commitNew(gate, auth, kopeks, idempotencyKey, hash);
+                gate.commit();
+                return created;
             } catch (RuntimeException ex) {
-                connection.rollback();
+                gate.rollback();
                 throw ex;
             }
         } catch (SQLException ex) {
@@ -263,39 +333,265 @@ public class ManualPurchaseService implements PurchaseScanOpener {
         } catch (LoyaltyFailure failure) {
             throw loyalty(failure);
         }
-        markCompleted(connection, auth, kopeks, idempotencyKey, hash, confirmedResult);
-        return confirmedResult;
+        if (FAIL_NEXT_FINALIZATION.compareAndSet(true, false)) {
+            throw DomainFailure.of(503, "SERVICE_UNAVAILABLE", "Dependency unavailable");
+        }
+        return markCompleted(connection, auth, kopeks, idempotencyKey, hash, confirmedResult);
     }
 
-    private Confirmed finishExisting(
-            Connection connection, Auth auth, Operation existing, long kopeks, String idempotencyKey, byte[] hash) {
-        Confirmed confirmedResult;
-        try {
-            confirmedResult = "STAMPS".equals(existing.programType)
-                    ? fromStamps(loyalty.recordStampPurchase(new StampPurchaseCommand(
-                            auth.organizationId, auth.locationId, auth.membershipId, auth.staffUserId,
-                            auth.id.toString(), kopeks, STAMP_UNITS_PER_RECEIPT)))
-                    : fromPoints(loyalty.recordPointsPurchase(new PointsPurchaseCommand(
-                            auth.organizationId, auth.locationId, auth.membershipId, auth.staffUserId,
-                            auth.id.toString(), kopeks, 0)));
-        } catch (LoyaltyFailure failure) {
-            throw loyalty(failure);
+    /**
+     * Links every committed purchase operation back to its authorization.
+     * Startup and the purchase routes call this so a crashed finalization does not
+     * wait for the original browser.
+     */
+    public int reconcileOutstanding() {
+        java.util.List<UUID> ids = jdbc.sql("""
+                select a.id
+                from loyalty.purchase_authorization a
+                join loyalty.operation op
+                  on op.organization_id = a.organization_id
+                 and op.idempotency_key = a.id::text
+                 and op.kind = 'PURCHASE'
+                 and op.idempotency_scope in ('PURCHASE_POINTS', 'PURCHASE_STAMPS')
+                 and op.status = 'COMPLETED'
+                where a.status <> 'COMPLETED'
+                  and a.idempotency_key is not null
+                  and a.request_hash is not null
+                """)
+                .query(UUID.class)
+                .list();
+        int repaired = 0;
+        for (UUID id : ids) {
+            if (reconcileAuthorization(id)) {
+                repaired++;
+            }
         }
-        if (confirmedResult.grossKopeks() != kopeks) {
+        return repaired;
+    }
+
+    private void reconcileSession(UUID sessionId) {
+        java.util.List<UUID> ids = jdbc.sql("""
+                select a.id
+                from loyalty.purchase_authorization a
+                where a.staff_session_id = :session
+                  and a.status <> 'COMPLETED'
+                  and exists (
+                      select 1 from loyalty.operation op
+                      where op.organization_id = a.organization_id
+                        and op.idempotency_key = a.id::text
+                        and op.kind = 'PURCHASE'
+                        and op.idempotency_scope in ('PURCHASE_POINTS', 'PURCHASE_STAMPS')
+                        and op.status = 'COMPLETED'
+                  )
+                """)
+                .param("session", sessionId)
+                .query(UUID.class)
+                .list();
+        for (UUID id : ids) {
+            reconcileAuthorization(id);
+        }
+    }
+
+    private boolean reconcileAuthorization(UUID authorizationId) {
+        try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                tune(connection);
+                Auth auth = lockAuth(connection, authorizationId);
+                if (auth == null || "COMPLETED".equals(auth.status)
+                        || auth.clientKey == null || auth.requestHash == null) {
+                    connection.commit();
+                    return false;
+                }
+                Operation existing = findOperation(connection, auth);
+                if (existing == null || !"COMPLETED".equals(existing.status)
+                        || existing.grossKopeks != auth.grossKopeks) {
+                    connection.commit();
+                    return false;
+                }
+                markCompleted(connection, auth, existing.grossKopeks, auth.clientKey, auth.requestHash,
+                        fromOperation(existing));
+                connection.commit();
+                return true;
+            } catch (RuntimeException ex) {
+                connection.rollback();
+                throw ex;
+            }
+        } catch (SQLException ex) {
+            throw data(ex);
+        }
+    }
+
+    private Current loadCurrent(StaffPrincipal principal, String status) {
+        String window = "COMPLETED".equals(status)
+                ? " and a.completed_at > clock_timestamp() - interval '10 minutes'"
+                : "";
+        return jdbc.sql("""
+                select a.id, a.status, a.location_id, a.membership_id, a.expires_at,
+                       a.operation_id, a.program_type, a.gross_kopeks,
+                       a.response_snapshot::text as snapshot,
+                       l.name as location_name, o.display_name as organization_name,
+                       greatest(0, floor(extract(epoch from (a.expires_at - clock_timestamp())))) as remaining
+                from loyalty.purchase_authorization a
+                join organizations.location l
+                  on l.organization_id = a.organization_id and l.id = a.location_id
+                join organizations.organization o on o.id = a.organization_id
+                where a.staff_session_id = :session
+                  and a.staff_user_id = :staff
+                  and a.status = :status
+                """ + window + """
+                order by a.completed_at desc nulls last, a.created_at desc
+                limit 1
+                """)
+                .param("session", principal.sessionId())
+                .param("staff", principal.staffUserId())
+                .param("status", status)
+                .query((rs, row) -> {
+                    String snapshot = rs.getString("snapshot");
+                    boolean completed = "COMPLETED".equals(rs.getString("status"));
+                    return new Current(
+                            rs.getObject("id", UUID.class),
+                            rs.getString("status"),
+                            rs.getObject("location_id", UUID.class),
+                            rs.getString("location_name"),
+                            rs.getString("organization_name"),
+                            rs.getObject("membership_id", UUID.class),
+                            rs.getObject("expires_at", OffsetDateTime.class).toInstant(),
+                            rs.getLong("remaining"),
+                            rs.getObject("operation_id", UUID.class),
+                            rs.getString("program_type"),
+                            rs.getObject("gross_kopeks") == null ? null : rs.getLong("gross_kopeks"),
+                            completed ? longField(snapshot, "pointsEarned") : null,
+                            completed ? intField(snapshot, "stampsEarned") : null,
+                            completed ? longField(snapshot, "balance") : null,
+                            completed ? Boolean.TRUE : null);
+                })
+                .optional()
+                .orElse(null);
+    }
+
+    private Confirmed committedResult(StaffPrincipal principal, UUID authorizationId) {
+        try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                tune(connection);
+                Auth auth = lockAuth(connection, authorizationId);
+                if (auth == null
+                        || !auth.staffSessionId.equals(principal.sessionId())
+                        || !auth.staffUserId.equals(principal.staffUserId())) {
+                    connection.rollback();
+                    return null;
+                }
+                Operation existing = findOperation(connection, auth);
+                if (existing == null || !"COMPLETED".equals(existing.status)) {
+                    connection.rollback();
+                    return null;
+                }
+                Confirmed result = fromOperation(existing);
+                if (auth.clientKey != null && auth.requestHash != null && existing.grossKopeks == auth.grossKopeks) {
+                    result = markCompleted(connection, auth, existing.grossKopeks, auth.clientKey, auth.requestHash, result);
+                }
+                connection.commit();
+                return result;
+            } catch (RuntimeException ex) {
+                connection.rollback();
+                throw ex;
+            }
+        } catch (SQLException ex) {
+            throw data(ex);
+        }
+    }
+
+    private String operationStatus(UUID authorizationId) {
+        return jdbc.sql("""
+                select op.status
+                from loyalty.purchase_authorization a
+                join loyalty.operation op
+                  on op.organization_id = a.organization_id
+                 and op.idempotency_key = a.id::text
+                 and op.kind = 'PURCHASE'
+                 and op.idempotency_scope in ('PURCHASE_POINTS', 'PURCHASE_STAMPS')
+                where a.id = :id
+                """)
+                .param("id", authorizationId)
+                .query(String.class)
+                .optional()
+                .orElse(null);
+    }
+
+    private static Auth requireAuth(Connection connection, StaffPrincipal principal, UUID id) throws SQLException {
+        Auth auth = lockAuth(connection, id);
+        if (auth == null
+                || !auth.staffSessionId.equals(principal.sessionId())
+                || !auth.staffUserId.equals(principal.staffUserId())) {
+            throw DomainFailure.of(404, "NOT_FOUND", "Purchase authorization was not found");
+        }
+        if (LocalDemoFixture.isCanonical(auth.organizationId, auth.membershipId)) {
+            throw DomainFailure.of(403, "ACCESS_DENIED", "Access denied");
+        }
+        return auth;
+    }
+
+    private static void rememberPayload(Connection connection, Auth auth, String key, byte[] hash, long kopeks)
+            throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                update loyalty.purchase_authorization
+                set idempotency_key = ?, request_hash = ?, gross_kopeks = ?
+                where id = ?
+                  and status = 'ACTIVE'
+                  and (
+                      (idempotency_key is null and request_hash is null and gross_kopeks is null)
+                      or (idempotency_key = ? and request_hash = ? and gross_kopeks = ?)
+                  )
+                """)) {
+            statement.setString(1, key);
+            statement.setBytes(2, hash);
+            statement.setLong(3, kopeks);
+            statement.setObject(4, auth.id);
+            statement.setString(5, key);
+            statement.setBytes(6, hash);
+            statement.setLong(7, kopeks);
+            if (statement.executeUpdate() != 1) {
+                throw DomainFailure.of(409, "IDEMPOTENCY_CONFLICT", "Idempotency key was reused");
+            }
+        }
+    }
+
+    private Confirmed restore(
+            Connection connection, Auth auth, Operation existing, String key, byte[] hash, long kopeks) {
+        if (existing.grossKopeks != kopeks
+                || (auth.requestHash != null && !MessageDigest.isEqual(auth.requestHash, hash))) {
             throw DomainFailure.of(409, "IDEMPOTENCY_CONFLICT", "Idempotency key was reused");
         }
-        Confirmed replay = asReplay(confirmedResult);
-        markCompleted(connection, auth, kopeks, idempotencyKey, hash, replay);
-        return replay;
+        String storedKey = auth.clientKey == null ? key : auth.clientKey;
+        byte[] storedHash = auth.requestHash == null ? hash : auth.requestHash;
+        return markCompleted(connection, auth, kopeks, storedKey, storedHash, fromOperation(existing));
     }
 
-    private void markCompleted(
+    private static Confirmed fromOperation(Operation existing) {
+        Long balance = longField(existing.snapshot, "balance");
+        if (balance == null) {
+            throw DomainFailure.of(409, "PURCHASE_BUSY", "Purchase is busy");
+        }
+        return new Confirmed(
+                existing.id, existing.programType, existing.grossKopeks,
+                longField(existing.snapshot, "pointsEarned"),
+                intField(existing.snapshot, "stampsEarned"),
+                balance, true);
+    }
+
+    private Confirmed markCompleted(
             Connection connection, Auth auth, long kopeks, String idempotencyKey, byte[] hash, Confirmed result) {
+        if ("COMPLETED".equals(auth.status)) {
+            return stored(auth, hash);
+        }
         String snapshot = snapshot(result);
         try (PreparedStatement statement = connection.prepareStatement("""
                 update loyalty.purchase_authorization
                 set status = 'COMPLETED',
-                    completed_at = clock_timestamp(),
+                    completed_at = coalesce(completed_at, clock_timestamp()),
+                    cancelled_at = null,
+                    expired_at = null,
                     operation_id = ?,
                     idempotency_key = ?,
                     request_hash = ?,
@@ -303,7 +599,7 @@ public class ManualPurchaseService implements PurchaseScanOpener {
                     program_type = ?,
                     response_snapshot = cast(? as jsonb)
                 where id = ?
-                  and status = 'ACTIVE'
+                  and status <> 'COMPLETED'
                 """)) {
             statement.setObject(1, result.operationId());
             statement.setString(2, idempotencyKey);
@@ -320,6 +616,7 @@ public class ManualPurchaseService implements PurchaseScanOpener {
         }
         audit(connection, auth.organizationId, auth.staffUserId, "PURCHASE_COMPLETED", auth.id,
                 "{\"operationId\":\"" + result.operationId() + "\",\"programType\":\"" + result.programType() + "\"}");
+        return result;
     }
 
     private static Confirmed fromPoints(PointsPurchaseResult result) {
@@ -343,18 +640,25 @@ public class ManualPurchaseService implements PurchaseScanOpener {
                 auth.balance, true);
     }
 
-    private static Confirmed asReplay(Confirmed result) {
-        return new Confirmed(
-                result.operationId(), result.programType(), result.grossKopeks(), result.pointsEarned(),
-                result.stampsEarned(), result.balance(), true);
+    private static boolean lockPolicy(Connection connection, UUID organizationId) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                select organization_id
+                from loyalty.manual_purchase_policy
+                where organization_id = ?
+                for update
+                """)) {
+            statement.setObject(1, organizationId);
+            try (ResultSet rows = statement.executeQuery()) {
+                return rows.next();
+            }
+        }
     }
 
-    private void lockPolicyAndLimits(Connection connection, Auth auth, long kopeks) throws SQLException {
+    private static void enforceLimits(Connection connection, Auth auth, long kopeks) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
                 select currency_code, max_check_kopeks, max_staff_daily_kopeks, max_membership_daily_kopeks
                 from loyalty.manual_purchase_policy
                 where organization_id = ?
-                for update
                 """)) {
             statement.setObject(1, auth.organizationId);
             try (ResultSet rows = statement.executeQuery()) {
@@ -366,10 +670,8 @@ public class ManualPurchaseService implements PurchaseScanOpener {
                 }
                 long staffCap = rows.getLong("max_staff_daily_kopeks");
                 long memberCap = rows.getLong("max_membership_daily_kopeks");
-                if (kopeks > staffCap || kopeks > memberCap) {
-                    throw DomainFailure.of(409, "LIMIT_EXCEEDED", "Manual purchase limit exceeded");
-                }
-                if (spentToday(connection, auth, true) + kopeks > staffCap
+                if (kopeks > staffCap || kopeks > memberCap
+                        || spentToday(connection, auth, true) + kopeks > staffCap
                         || spentToday(connection, auth, false) + kopeks > memberCap
                         || tooSoon(connection, auth, true)
                         || tooSoon(connection, auth, false)) {
@@ -380,22 +682,47 @@ public class ManualPurchaseService implements PurchaseScanOpener {
     }
 
     private static long spentToday(Connection connection, Auth auth, boolean staff) throws SQLException {
-        String column = staff ? "a.staff_user_id" : "a.membership_id";
+        String actor = staff ? "op.actor_user_id" : "op.membership_id";
+        String reserved = staff ? "a.staff_user_id" : "a.membership_id";
         UUID value = staff ? auth.staffUserId : auth.membershipId;
         try (PreparedStatement statement = connection.prepareStatement("""
-                select coalesce(sum(a.gross_kopeks), 0)
-                from loyalty.purchase_authorization a
-                join organizations.organization o on o.id = a.organization_id
-                where a.organization_id = ?
-                  and %s = ?
-                  and a.status = 'COMPLETED'
-                  and a.completed_at >= (date_trunc('day', clock_timestamp() at time zone o.timezone_id)
-                      at time zone o.timezone_id)
-                  and a.completed_at < ((date_trunc('day', clock_timestamp() at time zone o.timezone_id)
-                      + interval '1 day') at time zone o.timezone_id)
-                """.formatted(column))) {
+                select coalesce(sum(amount), 0) from (
+                    select op.gross_kopeks as amount
+                    from loyalty.operation op
+                    join organizations.organization o on o.id = op.organization_id
+                    where op.organization_id = ?
+                      and %s = ?
+                      and op.kind = 'PURCHASE'
+                      and op.idempotency_scope in ('PURCHASE_POINTS', 'PURCHASE_STAMPS')
+                      and op.status in ('COMPLETED', 'PENDING')
+                      and coalesce(op.committed_at, op.created_at) >= (
+                          date_trunc('day', clock_timestamp() at time zone o.timezone_id) at time zone o.timezone_id)
+                      and coalesce(op.committed_at, op.created_at) < (
+                          (date_trunc('day', clock_timestamp() at time zone o.timezone_id) + interval '1 day')
+                          at time zone o.timezone_id)
+                    union all
+                    select a.gross_kopeks
+                    from loyalty.purchase_authorization a
+                    where a.organization_id = ?
+                      and %s = ?
+                      and a.id <> ?
+                      and a.status = 'ACTIVE'
+                      and a.gross_kopeks is not null
+                      and not exists (
+                          select 1 from loyalty.operation op
+                          where op.organization_id = a.organization_id
+                            and op.idempotency_key = a.id::text
+                            and op.kind = 'PURCHASE'
+                            and op.idempotency_scope in ('PURCHASE_POINTS', 'PURCHASE_STAMPS')
+                            and op.status in ('COMPLETED', 'PENDING')
+                      )
+                ) accounted
+                """.formatted(actor, reserved))) {
             statement.setObject(1, auth.organizationId);
             statement.setObject(2, value);
+            statement.setObject(3, auth.organizationId);
+            statement.setObject(4, value);
+            statement.setObject(5, auth.id);
             try (ResultSet rows = statement.executeQuery()) {
                 rows.next();
                 return rows.getLong(1);
@@ -404,19 +731,21 @@ public class ManualPurchaseService implements PurchaseScanOpener {
     }
 
     private static boolean tooSoon(Connection connection, Auth auth, boolean staff) throws SQLException {
-        String column = staff ? "staff_user_id" : "membership_id";
+        String actor = staff ? "op.actor_user_id" : "op.membership_id";
         UUID value = staff ? auth.staffUserId : auth.membershipId;
         try (PreparedStatement statement = connection.prepareStatement("""
                 select exists (
                     select 1
-                    from loyalty.purchase_authorization a
-                    join loyalty.manual_purchase_policy p on p.organization_id = a.organization_id
-                    where a.organization_id = ?
-                      and a.%s = ?
-                      and a.status = 'COMPLETED'
-                      and a.completed_at > clock_timestamp() - p.min_interval
+                    from loyalty.operation op
+                    join loyalty.manual_purchase_policy p on p.organization_id = op.organization_id
+                    where op.organization_id = ?
+                      and %s = ?
+                      and op.kind = 'PURCHASE'
+                      and op.idempotency_scope in ('PURCHASE_POINTS', 'PURCHASE_STAMPS')
+                      and op.status in ('COMPLETED', 'PENDING')
+                      and coalesce(op.committed_at, op.created_at) > clock_timestamp() - p.min_interval
                 )
-                """.formatted(column))) {
+                """.formatted(actor))) {
             statement.setObject(1, auth.organizationId);
             statement.setObject(2, value);
             try (ResultSet rows = statement.executeQuery()) {
@@ -526,11 +855,14 @@ public class ManualPurchaseService implements PurchaseScanOpener {
 
     private static Operation findOperation(Connection connection, Auth auth) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
-                select status, gross_kopeks, idempotency_scope
+                select id, status, gross_kopeks, idempotency_scope, response_snapshot::text as snapshot
                 from loyalty.operation
                 where organization_id = ?
                   and idempotency_key = ?
+                  and kind = 'PURCHASE'
                   and idempotency_scope in ('PURCHASE_POINTS', 'PURCHASE_STAMPS')
+                order by case when status = 'COMPLETED' then 0 else 1 end, created_at
+                limit 1
                 """)) {
             statement.setObject(1, auth.organizationId);
             statement.setString(2, auth.id.toString());
@@ -540,9 +872,11 @@ public class ManualPurchaseService implements PurchaseScanOpener {
                 }
                 String scope = rows.getString("idempotency_scope");
                 return new Operation(
+                        rows.getObject("id", UUID.class),
                         rows.getString("status"),
                         rows.getLong("gross_kopeks"),
-                        "PURCHASE_STAMPS".equals(scope) ? "STAMPS" : "POINTS");
+                        "PURCHASE_STAMPS".equals(scope) ? "STAMPS" : "POINTS",
+                        rows.getString("snapshot"));
             }
         }
     }
@@ -550,8 +884,8 @@ public class ManualPurchaseService implements PurchaseScanOpener {
     private static Auth lockAuth(Connection connection, UUID id) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
                 select id, organization_id, location_id, membership_id, customer_id, staff_user_id,
-                       staff_session_id, status, expires_at, operation_id, request_hash, gross_kopeks,
-                       program_type, response_snapshot::text as snapshot
+                       staff_session_id, status, expires_at, operation_id, idempotency_key, request_hash,
+                       gross_kopeks, program_type, response_snapshot::text as snapshot
                 from loyalty.purchase_authorization
                 where id = ?
                 for update
@@ -573,6 +907,7 @@ public class ManualPurchaseService implements PurchaseScanOpener {
                         rows.getString("status"),
                         rows.getObject("expires_at", OffsetDateTime.class).toInstant(),
                         rows.getObject("operation_id", UUID.class),
+                        rows.getString("idempotency_key"),
                         rows.getBytes("request_hash"),
                         rows.getObject("gross_kopeks") == null ? 0 : rows.getLong("gross_kopeks"),
                         rows.getString("program_type"),
@@ -591,14 +926,23 @@ public class ManualPurchaseService implements PurchaseScanOpener {
         }
     }
 
-    private static void markExpired(Connection connection, UUID id) throws SQLException {
+    private static boolean markExpired(Connection connection, UUID id) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
-                update loyalty.purchase_authorization
-                set status = 'EXPIRED', expired_at = clock_timestamp()
-                where id = ? and status = 'ACTIVE'
+                update loyalty.purchase_authorization a
+                set status = 'EXPIRED', expired_at = clock_timestamp(),
+                    idempotency_key = null, request_hash = null, gross_kopeks = null
+                where a.id = ? and a.status = 'ACTIVE'
+                  and not exists (
+                      select 1 from loyalty.operation op
+                      where op.organization_id = a.organization_id
+                        and op.idempotency_key = a.id::text
+                        and op.kind = 'PURCHASE'
+                        and op.idempotency_scope in ('PURCHASE_POINTS', 'PURCHASE_STAMPS')
+                        and op.status in ('COMPLETED', 'PENDING')
+                  )
                 """)) {
             statement.setObject(1, id);
-            statement.executeUpdate();
+            return statement.executeUpdate() == 1;
         }
     }
 
@@ -613,11 +957,20 @@ public class ManualPurchaseService implements PurchaseScanOpener {
 
     private void expireIdle(UUID sessionId) {
         jdbc.sql("""
-                update loyalty.purchase_authorization
-                set status = 'EXPIRED', expired_at = clock_timestamp()
-                where staff_session_id = :session
-                  and status = 'ACTIVE'
-                  and expires_at <= clock_timestamp()
+                update loyalty.purchase_authorization a
+                set status = 'EXPIRED', expired_at = clock_timestamp(),
+                    idempotency_key = null, request_hash = null, gross_kopeks = null
+                where a.staff_session_id = :session
+                  and a.status = 'ACTIVE'
+                  and a.expires_at <= clock_timestamp()
+                  and not exists (
+                      select 1 from loyalty.operation op
+                      where op.organization_id = a.organization_id
+                        and op.idempotency_key = a.id::text
+                        and op.kind = 'PURCHASE'
+                        and op.idempotency_scope in ('PURCHASE_POINTS', 'PURCHASE_STAMPS')
+                        and op.status in ('COMPLETED', 'PENDING')
+                  )
                 """)
                 .param("session", sessionId)
                 .update();
@@ -625,13 +978,22 @@ public class ManualPurchaseService implements PurchaseScanOpener {
 
     private void expireIfDue(StaffPrincipal principal, UUID authorizationId) {
         jdbc.sql("""
-                update loyalty.purchase_authorization
-                set status = 'EXPIRED', expired_at = clock_timestamp()
-                where id = :id
-                  and staff_session_id = :session
-                  and staff_user_id = :staff
-                  and status = 'ACTIVE'
-                  and expires_at <= clock_timestamp()
+                update loyalty.purchase_authorization a
+                set status = 'EXPIRED', expired_at = clock_timestamp(),
+                    idempotency_key = null, request_hash = null, gross_kopeks = null
+                where a.id = :id
+                  and a.staff_session_id = :session
+                  and a.staff_user_id = :staff
+                  and a.status = 'ACTIVE'
+                  and a.expires_at <= clock_timestamp()
+                  and not exists (
+                      select 1 from loyalty.operation op
+                      where op.organization_id = a.organization_id
+                        and op.idempotency_key = a.id::text
+                        and op.kind = 'PURCHASE'
+                        and op.idempotency_scope in ('PURCHASE_POINTS', 'PURCHASE_STAMPS')
+                        and op.status in ('COMPLETED', 'PENDING')
+                  )
                 """)
                 .param("id", authorizationId)
                 .param("session", principal.sessionId())
@@ -683,15 +1045,30 @@ public class ManualPurchaseService implements PurchaseScanOpener {
     }
 
     private static Long longField(String snapshot, String name) {
-        if (snapshot == null || !snapshot.contains("\"" + name + "\":")) {
+        if (snapshot == null) {
             return null;
         }
-        String tail = snapshot.substring(snapshot.indexOf("\"" + name + "\":") + name.length() + 3);
-        int end = tail.indexOf(',');
-        if (end < 0) {
-            end = tail.indexOf('}');
+        String marker = "\"" + name + "\"";
+        int at = snapshot.indexOf(marker);
+        if (at < 0) {
+            return null;
         }
-        String value = tail.substring(0, end).trim();
+        int index = at + marker.length();
+        while (index < snapshot.length() && Character.isWhitespace(snapshot.charAt(index))) {
+            index++;
+        }
+        if (index >= snapshot.length() || snapshot.charAt(index) != ':') {
+            return null;
+        }
+        index++;
+        while (index < snapshot.length() && Character.isWhitespace(snapshot.charAt(index))) {
+            index++;
+        }
+        int end = index;
+        while (end < snapshot.length() && snapshot.charAt(end) != ',' && snapshot.charAt(end) != '}') {
+            end++;
+        }
+        String value = snapshot.substring(index, end).trim();
         return "null".equals(value) ? null : Long.valueOf(value);
     }
 
@@ -759,7 +1136,14 @@ public class ManualPurchaseService implements PurchaseScanOpener {
             String organizationName,
             UUID membershipId,
             Instant expiresAt,
-            long remainingSeconds) {
+            long remainingSeconds,
+            UUID operationId,
+            String programType,
+            Long grossKopeks,
+            Long pointsEarned,
+            Integer stampsEarned,
+            Long balance,
+            Boolean replayed) {
     }
 
     public record Confirmed(
@@ -783,6 +1167,7 @@ public class ManualPurchaseService implements PurchaseScanOpener {
             String status,
             Instant expiresAt,
             UUID operationId,
+            String clientKey,
             byte[] requestHash,
             long grossKopeks,
             String programType,
@@ -791,6 +1176,6 @@ public class ManualPurchaseService implements PurchaseScanOpener {
             Long balance) {
     }
 
-    private record Operation(String status, long grossKopeks, String programType) {
+    private record Operation(UUID id, String status, long grossKopeks, String programType, String snapshot) {
     }
 }

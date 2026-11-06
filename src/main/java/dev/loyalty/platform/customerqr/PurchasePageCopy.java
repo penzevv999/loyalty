@@ -30,4 +30,6 @@ public interface PurchasePageCopy {
     String getLimit();
 
     String getPolicy();
+
+    String getNextCustomer();
 }

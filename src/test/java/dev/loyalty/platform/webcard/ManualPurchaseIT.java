@@ -18,6 +18,7 @@ import jakarta.servlet.http.Cookie;
 
 import dev.loyalty.platform.customer.CustomerCookies;
 import dev.loyalty.platform.identity.domain.OpaqueTokens;
+import dev.loyalty.platform.purchase.ManualPurchaseService;
 import dev.loyalty.platform.staffbrowser.StaffBrowserCookies;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -72,6 +73,8 @@ class ManualPurchaseIT {
     StaffBrowserCookies cookies;
     @Autowired
     CustomerCookies customerCookies;
+    @Autowired
+    ManualPurchaseService purchases;
 
     @Test
     void pointsPurchaseAccruesOnceAndTheCardShowsTheBalance() throws Exception {
@@ -342,6 +345,272 @@ class ManualPurchaseIT {
                 select coalesce(sum(gross_kopeks), 0) from loyalty.purchase_authorization
                 where organization_id = ? and status = 'COMPLETED'
                 """, Long.class, shop.organizationId)).isEqualTo(10_000);
+    }
+
+    @Test
+    void coreCommitCountsAgainstStaffDailyLimitWhenFinalizationFails() throws Exception {
+        Shop shop = shop("День сотрудника");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 20_000, 500_000, "0 seconds");
+        Cookie first = ready(shop);
+        UUID authorization = authorization(scan(first, qr(register(shop, "+79990003101"))));
+        partial(first, authorization, "150.00", "staff-daily-a");
+        Cookie second = ready(shop);
+        UUID followUp = authorization(scan(second, qr(register(shop, "+79990003102"))));
+        assertThat(confirm(second, followUp, "150.00", "staff-daily-b")).contains("LIMIT_EXCEEDED");
+        assertThat(operations(shop)).isEqualTo(1);
+        assertThat(operationGross(shop)).isEqualTo(15_000);
+        assertThat(authorizationStatus(authorization)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void coreCommitCountsAgainstMembershipDailyLimitWhenFinalizationFails() throws Exception {
+        Shop shop = shop("День участия");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 500_000, 20_000, "0 seconds");
+        Joined member = register(shop, "+79990003103");
+        Cookie first = ready(shop);
+        UUID authorization = authorization(scan(first, qr(member)));
+        partial(first, authorization, "150.00", "member-daily-a");
+        Cookie colleague = ready(colleague(shop));
+        UUID followUp = authorization(scan(colleague, qr(member)));
+        assertThat(confirm(colleague, followUp, "150.00", "member-daily-b")).contains("LIMIT_EXCEEDED");
+        assertThat(operations(shop)).isEqualTo(1);
+        assertThat(operationGross(shop)).isEqualTo(15_000);
+        assertThat(authorizationStatus(followUp)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void coreCommitCountsAgainstFrequencyLimitsWhenFinalizationFails() throws Exception {
+        Shop shop = shop("Интервал");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 500_000, 500_000, "1 hour");
+        Joined member = register(shop, "+79990003104");
+        Cookie first = ready(shop);
+        UUID authorization = authorization(scan(first, qr(member)));
+        partial(first, authorization, "10.00", "frequency-a");
+        Cookie colleague = ready(colleague(shop));
+        UUID sameMember = authorization(scan(colleague, qr(member)));
+        assertThat(confirm(colleague, sameMember, "10.00", "frequency-member")).contains("LIMIT_EXCEEDED");
+        Cookie second = ready(shop);
+        UUID otherMember = authorization(scan(second, qr(register(shop, "+79990003105"))));
+        assertThat(confirm(second, otherMember, "10.00", "frequency-staff")).contains("LIMIT_EXCEEDED");
+        assertThat(operations(shop)).isEqualTo(1);
+        assertThat(authorizationStatus(authorization)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void cancelAfterCoreCommitKeepsThePurchaseInQuotas() throws Exception {
+        Shop shop = shop("Отмена после проведения");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 20_000, 20_000, "0 seconds");
+        Joined member = register(shop, "+79990003106");
+        Cookie first = ready(shop);
+        UUID authorization = authorization(scan(first, qr(member)));
+        UUID operation = partial(first, authorization, "150.00", "cancel-after-commit");
+        MvcResult scanner = mvc.perform(get("/staff/qr").cookie(first)).andReturn();
+        String cancelled = mvc.perform(post("/staff/purchases/cancel")
+                        .cookie(first, csrfCookie(scanner))
+                        .header("X-CSRF-TOKEN", csrfValue(scanner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"authorizationId\":\"" + authorization + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(cancelled).contains(operation.toString()).contains("\"replayed\":true");
+        assertThat(authorizationStatus(authorization)).isEqualTo("COMPLETED");
+        Cookie sameStaff = ready(shop);
+        UUID otherMember = authorization(scan(sameStaff, qr(register(shop, "+79990003107"))));
+        assertThat(confirm(sameStaff, otherMember, "150.00", "cancel-staff-follow")).contains("LIMIT_EXCEEDED");
+        Cookie colleague = ready(colleague(shop));
+        UUID sameMembership = authorization(scan(colleague, qr(member)));
+        assertThat(confirm(colleague, sameMembership, "150.00", "cancel-member-follow")).contains("LIMIT_EXCEEDED");
+        assertThat(operations(shop)).isEqualTo(1);
+        assertThat(operationGross(shop)).isEqualTo(15_000);
+    }
+
+    @Test
+    void expiryAfterCoreCommitKeepsThePurchaseRecoverable() throws Exception {
+        Shop shop = shop("Срок после проведения");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 20_000, 20_000, "0 seconds");
+        Joined member = register(shop, "+79990003108");
+        Cookie first = ready(shop);
+        UUID authorization = authorization(scan(first, qr(member)));
+        UUID operation = partial(first, authorization, "150.00", "expiry-after-commit");
+        jdbc.update("""
+                update loyalty.purchase_authorization
+                set created_at = now() - interval '6 minutes',
+                    expires_at = now() - interval '1 minute'
+                where id = ?
+                """, authorization);
+        String recovered = confirm(first, authorization, "150.00", "expiry-after-commit");
+        assertThat(recovered).contains(operation.toString()).contains("\"replayed\":true").doesNotContain("PURCHASE_EXPIRED");
+        assertThat(authorizationStatus(authorization)).isEqualTo("COMPLETED");
+        Cookie colleague = ready(colleague(shop));
+        UUID followUp = authorization(scan(colleague, qr(member)));
+        assertThat(confirm(colleague, followUp, "150.00", "expiry-follow")).contains("LIMIT_EXCEEDED");
+        assertThat(operationGross(shop)).isEqualTo(15_000);
+    }
+
+    @Test
+    void retryAfterCoreCommitRestoresTheOriginalOperation() throws Exception {
+        Shop shop = shop("Повтор");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 500_000, 500_000, "0 seconds");
+        Cookie session = ready(shop);
+        UUID authorization = authorization(scan(session, qr(register(shop, "+79990003109"))));
+        UUID operation = partial(session, authorization, "150.00", "retry-same");
+        MvcResult scanner = mvc.perform(get("/staff/qr").cookie(session)).andReturn();
+        CyclicBarrier barrier = new CyclicBarrier(2);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> left = pool.submit(() -> postConfirm(barrier, session, scanner, authorization, "150.00", "retry-same"));
+            Future<Integer> right = pool.submit(() -> postConfirm(barrier, session, scanner, authorization, "150.00", "retry-same"));
+            assertThat(java.util.List.of(left.get(20, TimeUnit.SECONDS), right.get(20, TimeUnit.SECONDS)))
+                    .containsOnly(200);
+        } finally {
+            pool.shutdownNow();
+        }
+        String replay = confirm(session, authorization, "150.00", "retry-same");
+        assertThat(replay).contains(operation.toString()).contains("\"replayed\":true");
+        assertThat(confirm(session, authorization, "151.00", "retry-same")).contains("IDEMPOTENCY_CONFLICT");
+        assertThat(operations(shop)).isEqualTo(1);
+        assertThat(operationGross(shop)).isEqualTo(15_000);
+        assertThat(jdbc.queryForObject(
+                "select id from loyalty.operation where organization_id = ?",
+                UUID.class, shop.organizationId)).isEqualTo(operation);
+    }
+
+    @Test
+    void recoveryAfterFinalizationCrashRestoresTheCommittedPurchase() throws Exception {
+        Shop shop = shop("Восстановление");
+        program(shop, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(shop, 100_000, 20_000, 20_000, "0 seconds");
+        Joined member = register(shop, "+79990003110");
+        Cookie session = ready(shop);
+        UUID authorization = authorization(scan(session, qr(member)));
+        UUID operation = partial(session, authorization, "150.00", "restart-recovery");
+        assertThat(authorizationStatus(authorization)).isEqualTo("ACTIVE");
+        assertThat(purchases.reconcileOutstanding()).isPositive();
+        assertThat(authorizationStatus(authorization)).isEqualTo("COMPLETED");
+        assertThat(purchases.reconcileOutstanding()).isZero();
+        MvcResult scanner = mvc.perform(get("/staff/qr").cookie(session)).andReturn();
+        String current = mvc.perform(get("/staff/purchases/current")
+                        .cookie(session, csrfCookie(scanner)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(current).contains("\"status\":\"COMPLETED\"").contains(operation.toString()).contains("\"pointsEarned\":8");
+        jdbc.update("update identity.staff_session set revoked_at = clock_timestamp() where staff_user_id = ?", shop.staffId);
+        Cookie colleague = ready(colleague(shop));
+        UUID followUp = authorization(scan(colleague, qr(member)));
+        assertThat(confirm(colleague, followUp, "150.00", "after-revoked-session")).contains("LIMIT_EXCEEDED");
+        assertThat(operationGross(shop)).isEqualTo(15_000);
+    }
+
+    @Test
+    void concurrentPurchasesCannotBypassAPartiallyFinalizedCommit() throws Exception {
+        Shop daily = shop("Параллельная квота");
+        program(daily, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(daily, 100_000, 500_000, 20_000, "0 seconds");
+        Joined member = register(daily, "+79990003111");
+        Cookie origin = ready(daily);
+        partial(origin, authorization(scan(origin, qr(member))), "150.00", "concurrent-origin");
+        Cookie left = ready(colleague(daily));
+        Cookie right = ready(colleague(daily));
+        UUID leftAuth = authorization(scan(left, qr(member)));
+        UUID rightAuth = authorization(scan(right, qr(member)));
+        MvcResult leftPage = mvc.perform(get("/staff/qr").cookie(left)).andReturn();
+        MvcResult rightPage = mvc.perform(get("/staff/qr").cookie(right)).andReturn();
+        CyclicBarrier barrier = new CyclicBarrier(2);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> leftResult = pool.submit(() -> postConfirm(barrier, left, leftPage, leftAuth, "100.00", "concurrent-left"));
+            Future<Integer> rightResult = pool.submit(() -> postConfirm(barrier, right, rightPage, rightAuth, "100.00", "concurrent-right"));
+            assertThat(java.util.List.of(leftResult.get(20, TimeUnit.SECONDS), rightResult.get(20, TimeUnit.SECONDS)))
+                    .containsOnly(409);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(operations(daily)).isEqualTo(1);
+        assertThat(operationGross(daily)).isEqualTo(15_000);
+
+        Shop frequency = shop("Параллельный интервал");
+        program(frequency, "POINTS", WebCardSeed.POINTS_RULES);
+        policy(frequency, 100_000, 500_000, 500_000, "1 hour");
+        Joined frequent = register(frequency, "+79990003112");
+        Cookie originFrequency = ready(frequency);
+        partial(originFrequency, authorization(scan(originFrequency, qr(frequent))), "10.00", "concurrent-frequency");
+        Cookie leftFrequency = ready(colleague(frequency));
+        Cookie rightFrequency = ready(colleague(frequency));
+        UUID leftFrequencyAuth = authorization(scan(leftFrequency, qr(frequent)));
+        UUID rightFrequencyAuth = authorization(scan(rightFrequency, qr(frequent)));
+        MvcResult leftFrequencyPage = mvc.perform(get("/staff/qr").cookie(leftFrequency)).andReturn();
+        MvcResult rightFrequencyPage = mvc.perform(get("/staff/qr").cookie(rightFrequency)).andReturn();
+        CyclicBarrier frequencyBarrier = new CyclicBarrier(2);
+        ExecutorService frequencyPool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> leftResult = frequencyPool.submit(() -> postConfirm(
+                    frequencyBarrier, leftFrequency, leftFrequencyPage, leftFrequencyAuth, "10.00", "frequency-left"));
+            Future<Integer> rightResult = frequencyPool.submit(() -> postConfirm(
+                    frequencyBarrier, rightFrequency, rightFrequencyPage, rightFrequencyAuth, "10.00", "frequency-right"));
+            assertThat(java.util.List.of(leftResult.get(20, TimeUnit.SECONDS), rightResult.get(20, TimeUnit.SECONDS)))
+                    .containsOnly(409);
+        } finally {
+            frequencyPool.shutdownNow();
+        }
+        assertThat(operations(frequency)).isEqualTo(1);
+    }
+
+    private Cookie ready(Shop shop) throws Exception {
+        Cookie session = login(shop);
+        workspace(session);
+        return session;
+    }
+
+    private UUID partial(Cookie session, UUID authorization, String amount, String key) throws Exception {
+        int outboxBefore = outbox();
+        int ledgerBefore = jdbc.queryForObject(
+                "select count(*) from loyalty.ledger_entry where organization_id = (select organization_id from loyalty.purchase_authorization where id = ?)",
+                Integer.class, authorization);
+        MvcResult failed = faultConfirm(session, authorization, amount, key);
+        assertThat(failed.getResponse().getStatus()).isEqualTo(503);
+        assertThat(failed.getResponse().getContentAsString()).contains("SERVICE_UNAVAILABLE");
+        assertThat(authorizationStatus(authorization)).isEqualTo("ACTIVE");
+        assertThat(outbox()).isEqualTo(outboxBefore + 1);
+        assertThat(jdbc.queryForObject(
+                "select count(*) from loyalty.ledger_entry where organization_id = (select organization_id from loyalty.purchase_authorization where id = ?)",
+                Integer.class, authorization)).isGreaterThan(ledgerBefore);
+        return operationId(authorization);
+    }
+
+    private MvcResult faultConfirm(Cookie session, UUID authorization, String amount, String key) throws Exception {
+        MvcResult scanner = mvc.perform(get("/staff/qr").cookie(session)).andReturn();
+        ManualPurchaseService.failNextFinalization();
+        try {
+            return mvc.perform(post("/staff/purchases")
+                            .cookie(session, csrfCookie(scanner))
+                            .header("X-CSRF-TOKEN", csrfValue(scanner))
+                            .header("Idempotency-Key", key)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body(authorization, amount)))
+                    .andReturn();
+        } finally {
+            ManualPurchaseService.clearFinalizationFault();
+        }
+    }
+
+    private UUID operationId(UUID authorization) {
+        return jdbc.queryForObject(
+                "select id from loyalty.operation where idempotency_key = ?",
+                UUID.class, authorization.toString());
+    }
+
+    private long operationGross(Shop shop) {
+        return jdbc.queryForObject("""
+                select coalesce(sum(gross_kopeks), 0)
+                from loyalty.operation
+                where organization_id = ? and kind = 'PURCHASE' and status in ('COMPLETED', 'PENDING')
+                """, Long.class, shop.organizationId);
     }
 
     private int postConfirm(

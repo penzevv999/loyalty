@@ -35,6 +35,24 @@ INSERT INTO loyalty.manual_purchase_policy (
 
 -- A later change replaces the same primary key. It does not rewrite loyalty.operation.
 -- min_interval of 0 seconds is an explicit "no wait", not an omitted policy.
+--
+-- Daily and frequency limits count loyalty.operation rows for STAFF_ATTESTED purchases
+-- (kind PURCHASE, scope PURCHASE_POINTS or PURCHASE_STAMPS, status COMPLETED or PENDING).
+-- The clock is coalesce(committed_at, created_at) in organization.timezone_id.
+-- A COMPLETED purchase_authorization is not required. Cancel and expiry do not remove
+-- an operation that Core already committed.
+--
+-- If Core committed and the authorization is still not COMPLETED, restart the application
+-- or call the purchase routes again. Recovery links the existing operation. It does not
+-- create a second one. Startup recovery runs even when the manual-purchase flag is off
+-- and only repairs rows that already exist.
+-- A lost browser response is repaired by the same server path. The original POST is not
+-- required. The same Idempotency-Key and the same amount return the original operationId.
+-- A different amount returns IDEMPOTENCY_CONFLICT.
+--
+-- A 503 after a committed operation is not a license to enter the purchase again as new.
+-- The next quota check includes that operation. A lock timeout must not be retried with
+-- a new authorization for the same receipt until the first outcome is known.
 
 -- UPDATE loyalty.manual_purchase_policy
 -- SET max_check_kopeks = 500000,

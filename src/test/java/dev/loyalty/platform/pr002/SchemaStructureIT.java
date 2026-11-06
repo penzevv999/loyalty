@@ -20,12 +20,12 @@ class SchemaStructureIT extends Pr002ApiTest {
     void db01AndDb08FlywayAppliesV1ThenV2WithoutRewritingV1() throws Exception {
         Integer history = jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class);
         Integer success = jdbc.queryForObject("select count(*) from flyway_schema_history where success", Integer.class);
-        assertThat(history).isEqualTo(9);
-        assertThat(success).isEqualTo(9);
+        assertThat(history).isEqualTo(10);
+        assertThat(success).isEqualTo(10);
         assertThat(jdbc.queryForList("select version from flyway_schema_history order by installed_rank", String.class))
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
         flyway.migrate();
-        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(9);
+        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(10);
 
         String v1 = Files.readString(Path.of("src/main/resources/db/migration/V1__bootstrap.sql"));
         assertThat(v1).contains("CREATE SCHEMA IF NOT EXISTS infrastructure");
@@ -41,7 +41,8 @@ class SchemaStructureIT extends Pr002ApiTest {
                         "V6__customer_registration_session.sql",
                         "V7__customer_qr_presentation.sql",
                         "V8__staff_browser_session.sql",
-                        "V9__manual_purchase_authorization.sql");
+                        "V9__manual_purchase_authorization.sql",
+                        "V10__purchase_authorization_binding.sql");
     }
 
     @Test

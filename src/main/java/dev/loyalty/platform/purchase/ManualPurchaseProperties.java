@@ -38,6 +38,7 @@ public class ManualPurchaseProperties {
         private String rejected = "Покупка не проведена";
         private String limit = "Сумма не проходит ограничение этой кофейни";
         private String policy = "Ручные покупки для этой кофейни не настроены";
+        private String nextCustomer = "Следующий клиент";
 
         public String getAmountLabel() {
             return amountLabel;
@@ -141,6 +142,14 @@ public class ManualPurchaseProperties {
 
         public void setPolicy(String policy) {
             this.policy = policy;
+        }
+
+        public String getNextCustomer() {
+            return nextCustomer;
+        }
+
+        public void setNextCustomer(String nextCustomer) {
+            this.nextCustomer = nextCustomer;
         }
     }
 }

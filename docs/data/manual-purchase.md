@@ -1,6 +1,6 @@
 # Manual purchase data model
 
-Миграция `V9__manual_purchase_authorization.sql`. V1–V8 не изменяются.
+Миграции `V9__manual_purchase_authorization.sql` и `V10__purchase_authorization_binding.sql`. V1–V9 не изменяются. V10 только ослабляет `ck_purchase_auth_state`: `ACTIVE` может хранить клиентский ключ, hash и сумму вместе, пока operation ещё нет.
 
 Покупка как финансовая операция остаётся `loyalty.operation`. Новые таблицы не дублируют ledger, лоты, циклы и outbox. Они хранят право провести одну ручную покупку и политику лимитов.
 
@@ -13,18 +13,18 @@
 | `organization_id` | PK и FK на `organizations.organization` |
 | `currency_code` | Только `RUB` |
 | `max_check_kopeks` | Потолок одного чека, `> 0` |
-| `max_staff_daily_kopeks` | Потолок суммы `COMPLETED` этого бариста за местные сутки, `> 0` |
-| `max_membership_daily_kopeks` | Потолок суммы `COMPLETED` этого membership за местные сутки, `> 0` |
-| `min_interval` | Минимальный промежуток между `COMPLETED` того же бариста или того же membership. `>= 0`. Ноль значит «без ожидания» и должен быть записан явно |
+| `max_staff_daily_kopeks` | Потолок суммы проведённых покупок этого бариста за местные сутки, `> 0` |
+| `max_membership_daily_kopeks` | Потолок суммы проведённых покупок этого membership за местные сутки, `> 0` |
+| `min_interval` | Минимальный промежуток между проведёнными покупками того же бариста или того же membership. `>= 0`. Ноль значит «без ожидания» и должен быть записан явно |
 | `updated_at`, `updated_by_user_id` | Кто последним записал политику. FK на `identity.staff_user` |
 
 Сутки считаются по `organizations.organization.timezone_id`:
 
 `date_trunc('day', clock_timestamp() AT TIME ZONE timezone_id) AT TIME ZONE timezone_id`
 
-до следующего местного полуночи. В сумму входят только `purchase_authorization` со статусом `COMPLETED`, не все `loyalty.operation`.
+до следующего местного полуночи. В сумму входят `loyalty.operation` со статусом `COMPLETED` или `PENDING`, время — `coalesce(committed_at, created_at)`. Туда же входит чужое `ACTIVE` разрешение, на котором уже записана сумма, но operation ещё нет. Своё разрешение в эту резервную сумму не входит. Статус `COMPLETED` у разрешения для квоты не требуется.
 
-Перед проверкой строка политики блокируется `FOR UPDATE`. Конкурентные confirm одной организации сериализуются на этой строке и не могут вместе превысить потолок. Отказ по лимиту финансовую строку не создаёт и `ACTIVE` не закрывает.
+Перед проверкой строка политики блокируется `FOR UPDATE` и держится до конца Core. Конкурентные confirm одной организации сериализуются на этой строке и не могут вместе превысить потолок. Отказ по лимиту до записи суммы финансовую строку не создаёт и `ACTIVE` не закрывает.
 
 Настройка — [runbook](../operations/manual-purchase-policy.runbook.sql). Административного экрана нет.
 
@@ -42,13 +42,13 @@
 | `created_at`, `expires_at` | `expires_at = created_at + interval '5 minutes'` |
 | `completed_at`, `cancelled_at`, `expired_at` | Ровно одна метка, соответствующая статусу |
 | `operation_id` | FK `(organization_id, operation_id)` → `loyalty.operation (organization_id, id)`. Только у `COMPLETED` |
-| `idempotency_key` | Клиентский ключ HTTP, 1–128 символов. Только у `COMPLETED` |
-| `request_hash` | SHA-256 ключа и суммы, 32 байта. Только у `COMPLETED` |
-| `gross_kopeks` | Сумма чека в копейках, `> 0`, только у `COMPLETED` |
+| `idempotency_key` | Клиентский ключ HTTP, 1–128 символов. У `ACTIVE` после принятия суммы и у `COMPLETED` |
+| `request_hash` | SHA-256 ключа и суммы, 32 байта. Вместе с ключом и суммой |
+| `gross_kopeks` | Сумма чека в копейках, `> 0`. У `ACTIVE` это резерв до operation, у `COMPLETED` — сумма проведённой покупки |
 | `program_type` | `POINTS` или `STAMPS`, только у `COMPLETED` |
 | `response_snapshot` | JSON-объект результата Core, только у `COMPLETED` |
 
-Проверка `ck_purchase_auth_state`: у `ACTIVE` все поля результата пустые. У `COMPLETED` они заполнены, меток отмены и истечения нет. У `CANCELLED` и `EXPIRED` нет `operation_id`, суммы и снимка.
+Проверка `ck_purchase_auth_state` после V10: у `ACTIVE` нет operation, снимка и меток закрытия. Ключ, hash и сумма либо все пустые, либо все заполнены. У `COMPLETED` они заполнены, меток отмены и истечения нет. У `CANCELLED` и `EXPIRED` нет `operation_id`, суммы и снимка. Отмена и истечение без operation обнуляют ключ, hash и сумму, иначе проверка не пропускает строку.
 
 Индексы:
 
@@ -57,11 +57,11 @@
 
 ## Идемпотентность и транзакции
 
-Клиентский ключ не пишется, пока commit не завершил строку. Hash сравнивается при повторе. Совпадение ключа и суммы возвращает снимок. Несовпадение — конфликт, новая operation не создаётся.
+Клиентский ключ и сумма коммитятся на `ACTIVE` до вызова Core, пока держится замок политики. Hash сравнивается при повторе. Совпадение ключа и суммы возвращает снимок. Несовпадение — конфликт, новая operation не создаётся.
 
-Core и обновление разрешения — разные соединения. Инвариант такой: operation с ключом, равным id разрешения, и строка `COMPLETED` появляются согласованно для вызывающего. Если процесс умер после commit Core и до `COMPLETED`, следующий confirm с той же суммой дописывает строку и не создаёт вторую operation. Другая сумма Core не вызывает повторно как новую покупку: находится уже существующая operation и запрос конфликтует.
+Core и финализация разрешения — разные соединения. Инвариант квот не требует, чтобы строка разрешения уже была `COMPLETED`: проведённая operation учитывается сразу. Если процесс умер после commit Core и до `COMPLETED`, старт приложения и следующий confirm, cancel или current дописывают строку и не создают вторую operation. Другая сумма конфликтует.
 
-`COMPLETED` не ставится до ответа Core. Откат соединения confirm не оставляет `COMPLETED` без зафиксированной operation и не оставляет operation этого ключа спрятанной от повтора: Core уже закоммитил своё, и повтор её находит.
+`COMPLETED` не ставится до ответа Core. Откат соединения confirm не оставляет `COMPLETED` без зафиксированной operation. Уже зафиксированную operation этот откат не удаляет и не вычитает из квот.
 
 Условный `UPDATE ... WHERE status = 'ACTIVE'` не даёт двум confirm завершить одну строку. Второй ждёт `FOR UPDATE` и видит уже `COMPLETED`.
 

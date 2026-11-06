@@ -37,26 +37,54 @@ Membership, organization, location и сотрудник берутся из с�
 
 `ACTIVE` → `COMPLETED`, `CANCELLED` или `EXPIRED`.
 
-До подтверждения бариста может менять сумму. Отказ по сумме, лимиту или правам оставляет `ACTIVE`. Отмена и истечение требуют нового QR. `COMPLETED` повторно не проводится.
+До подтверждения бариста может менять сумму. Отказ по сумме, лимиту или правам оставляет `ACTIVE` и не записывает сумму на разрешение. Принятая сумма и клиентский ключ записываются на `ACTIVE` до вызова Core. Отмена и истечение без проведённой operation требуют нового QR и стирают эту привязку. `COMPLETED` повторно не проводится.
 
-Разрешение не помечается `COMPLETED`, пока Core не вернул результат и эта же транзакция соединения не записала operation id, сумму, hash запроса и снимок ответа. После успешного начисления строка не остаётся `ACTIVE`.
+`COMPLETED` на разрешении — восстановленная связь с уже проведённой operation, а не доказательство, что начисление произошло. Доказательство — строка `loyalty.operation`.
+
+## Финансовая истина
+
+Источник истины для квот, частоты, отмены и истечения — `loyalty.operation` с `kind = PURCHASE`, scope `PURCHASE_POINTS` или `PURCHASE_STAMPS` и `idempotency_key`, равным UUID разрешения.
+
+Учитываются `COMPLETED` и `PENDING`. `PENDING` — ещё не известный исход: его сумма входит в квоту, отмена и истечение его не прячут, confirm отвечает `409 PURCHASE_BUSY`. В текущем Core `PENDING` живёт в той же транзакции, что и завершение, поэтому после перезапуска его обычно нет. Если такая строка всё же видна, поведение закрытое.
+
+Время операции для местных суток — `coalesce(committed_at, created_at)` в `organizations.organization.timezone_id`. Восстановление на следующий день не переносит вчерашнюю покупку в сегодняшнюю квоту.
+
+Пока operation ещё нет, `ACTIVE` с уже записанными `gross_kopeks` считается резервом и входит в дневную сумму. В частоту резерв не входит: интервал начинает только реальная operation. Своё разрешение confirm из резерва исключает, чтобы повтор не посчитал одну сумму дважды.
+
+Отсутствие `COMPLETED` у разрешения не означает, что начисления не было.
+
+## Восстановление
+
+Перед Core, пока строка политики держится `FOR UPDATE`, отдельное соединение коммитит на разрешении клиентский ключ, SHA-256 ключа и суммы и `gross_kopeks`. Затем Core проводит ровно одну operation. Если после этого финализация разрешения не сохранилась, operation и привязка уже лежат в базе.
+
+`PurchaseRecoveryRunner` при старте вызывает `reconcileOutstanding`. Тот же проход делают confirm, cancel, current и открытие следующего скана. Он находит operation `COMPLETED`, у которой разрешение ещё не `COMPLETED`, и при наличии сохранённых ключа и hash переводит строку в `COMPLETED`, пишет `operation_id`, снимок и audit `PURCHASE_COMPLETED`. Повторный POST исходного браузера для этого не нужен.
+
+Одна authorization UUID — не больше одной финансовой operation: ключ Core равен этому UUID, уникальный индекс Core не пускает вторую.
+
+Если клиентский ключ не был сохранён до commit Core, автоматическое `COMPLETED` не подставляет hash запроса Core. Квоты такую operation всё равно учитывают. Следующий confirm с той же суммой записывает предъявленный ключ и восстанавливает результат. Другая сумма — `409 IDEMPOTENCY_CONFLICT`.
+
+Отмена и истечение после commit Core не ставят `CANCELLED` или `EXPIRED` и не вычитают сумму из квот. Cancel возвращает результат operation. Confirm после истечения срока восстанавливает ту же operation, а не `PURCHASE_EXPIRED`.
+
+Потеря `StaffSession` не удаляет operation. Следующая проверка лимитов читает её по `actor_user_id` и `membership_id`.
+
+Exactly-once здесь означает: один UUID разрешения даёт не больше одной operation Core. Доставка HTTP-ответа exactly-once не обещается. Потерянный ответ восстанавливается повтором того же ключа и той же суммы или серверным reconciliation.
 
 ## Финансовый commit
 
-`POST /staff/purchases` не аннотирован `@Transactional`. Core отказывается работать внутри чужой Spring-транзакции и открывает свою. Confirm держит замки на отдельном JDBC-соединении (`autoCommit=false`), затем вызывает ровно одну команду:
+`POST /staff/purchases` не аннотирован `@Transactional`. Core отказывается работать внутри чужой Spring-транзакции и открывает свою. Confirm вызывает ровно одну команду:
 
 - последняя `loyalty.program_version` этой организации имеет `POINTS` — `recordPointsPurchase`, `pointsToRedeem = 0`;
 - `STAMPS` — `recordStampPurchase`, `paidCoffeeUnits = 1`.
 
 Баллы считает `PointsCalculator` внутри Core. Число штампов бариста не вводит. Сумма хранится в копейках (`grossKopeks`, целое). Для штампов сумма нужна лимитам и операции; порог цикла применяет Core. Один чек штамповой программы даёт одну единицу прогресса. Это ограничение MVP, не второй движок.
 
-Порядок замков confirm, до вызова Core: `purchase_authorization FOR UPDATE`, `identity.staff_session FOR UPDATE`, `identity.staff_browser_session FOR UPDATE`, `loyalty.manual_purchase_policy FOR UPDATE`. Core дальше берёт свои share-замки eligibility и `FOR UPDATE` счёта. С организацией и `staff_user` confirm в `FOR UPDATE` не входит: сброс пароля блокирует их раньше ролей.
+Порядок замков. Короткое чтение берёт `purchase_authorization FOR UPDATE` и отпускает его до Core. Затем соединение лимитов берёт `manual_purchase_policy FOR UPDATE` и держит его на время Core. Пока этот замок держится, второе соединение пишет и коммитит привязку суммы: `purchase_authorization FOR UPDATE`, затем `staff_session` и `staff_browser_session FOR UPDATE`. Замки сессии отпускаются до вызова Core. Core берёт свои share-замки eligibility и `FOR UPDATE` счёта. Confirm не берёт `FOR UPDATE` на organization и `staff_user`: сброс пароля блокирует их раньше. Удержание сессии на время Core вернуло бы цикл ожидания со сбросом пароля. `lock_timeout` после уже проведённой operation не создаёт вторую: повтор находит ту же operation.
 
-`lock_timeout` 2 секунды, `statement_timeout` 10 секунд. Ожидание замка и serialization failure — `409 PURCHASE_BUSY`. Другой сбой SQL — `503`. Отказ до вызова Core не пишет operation. Отказ Core откатывает соединение разрешения, строка остаётся `ACTIVE`.
+`lock_timeout` 2 секунды, `statement_timeout` 10 секунд. Ожидание замка и serialization failure — `409 PURCHASE_BUSY`. Другой сбой SQL — `503`. Отказ до вызова Core не пишет operation. Если Core уже закоммитил, а финализация разрешения упала, соединение лимитов откатывается, operation остаётся, и следующий расчёт квоты её видит.
 
 Ключ идемпотентности Core — UUID разрешения. Клиентский `Idempotency-Key` и сумма дают SHA-256 в `request_hash`. Тот же ключ и та же сумма возвращают сохранённый результат, `replayed=true`, без второй операции. Другая сумма с тем же ключом — `409 IDEMPOTENCY_CONFLICT`.
 
-Если Core уже закоммитил operation, а обновление разрешения не сохранилось, следующий confirm находит operation по organization и ключу, равному id разрешения. Совпавшая сумма повторяет команду Core и затем ставит `COMPLETED`. Другая сумма конфликтует и оставляет `ACTIVE`, чтобы исходную сумму ещё можно было дописать. `GET /staff/purchases/current` строку не завершает.
+`GET /staff/purchases/current` для той же сессии сначала восстанавливает незавершённую связь. Если активного разрешения нет, десять минут после `completed_at` он отдаёт восстановленный `COMPLETED` вместе с результатом. Денег этот метод не пишет.
 
 Выбранная точка browser-сессии должна совпасть с точкой разрешения. Иначе `409 LOCATION_MISMATCH`, операция не создаётся, разрешение остаётся `ACTIVE`. Тело запроса точку не передаёт.
 
@@ -74,7 +102,7 @@ sequenceDiagram
     PWA->>Scan: QR lq1
     Scan->>Auth: consume и insert в одной транзакции
     Auth-->>Scan: ACTIVE, TTL 5 минут
-    Confirm->>Auth: FOR UPDATE, сессия, точка, лимиты
+    Confirm->>Auth: политика FOR UPDATE, затем привязка суммы
     Confirm->>Core: одна команда POINTS или STAMPS
     Core-->>Confirm: operation, ledger, outbox
     Confirm->>Auth: COMPLETED после ответа Core
