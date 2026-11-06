@@ -131,12 +131,13 @@ public class StaffBrowserAuthenticationFilter extends OncePerRequestFilter {
     }
 
     private boolean closed(String path) {
-        return !properties.isEnabled() && (isLogin(path) || isWorkspace(path) || isLogout(path) || isScan(path));
+        return !properties.isEnabled()
+                && (isLogin(path) || isWorkspace(path) || isLogout(path) || isScan(path) || isPurchase(path));
     }
 
     static boolean matches(HttpServletRequest request) {
         String path = path(request);
-        return isLogin(path) || isLogout(path) || isWorkspace(path) || isScanner(path) || isScan(path);
+        return isLogin(path) || isLogout(path) || isWorkspace(path) || isScanner(path) || isScan(path) || isPurchase(path);
     }
 
     private static boolean isLogin(String path) {
@@ -157,6 +158,10 @@ public class StaffBrowserAuthenticationFilter extends OncePerRequestFilter {
 
     private static boolean isScan(String path) {
         return "/staff/qr/scan".equals(path);
+    }
+
+    private static boolean isPurchase(String path) {
+        return "/staff/purchases".equals(path) || path.startsWith("/staff/purchases/");
     }
 
     static String path(HttpServletRequest request) {

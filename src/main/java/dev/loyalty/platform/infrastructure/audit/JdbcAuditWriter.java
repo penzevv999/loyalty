@@ -31,7 +31,10 @@ public class JdbcAuditWriter implements AuditWriter {
             "ROLE_REVOKED",
             "ASSIGNMENT_ADDED",
             "ASSIGNMENT_DEACTIVATED",
-            "STAFF_PASSWORD_RESET"
+            "STAFF_PASSWORD_RESET",
+            "PURCHASE_AUTHORIZATION_OPENED",
+            "PURCHASE_COMPLETED",
+            "PURCHASE_CANCELLED"
     );
 
     static final Set<String> TARGETS = Set.of(
@@ -44,7 +47,8 @@ public class JdbcAuditWriter implements AuditWriter {
             "LOCATION",
             "INVITATION",
             "STAFF_ROLE",
-            "LOCATION_ASSIGNMENT"
+            "LOCATION_ASSIGNMENT",
+            "PURCHASE_AUTHORIZATION"
     );
 
     private final JdbcClient jdbc;

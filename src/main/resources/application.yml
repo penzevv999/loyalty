@@ -182,6 +182,24 @@ loyalty:
         logout: "Выйти"
         back: "К смене"
         session-ended: "Сессия закончилась. Войдите снова."
+  purchase:
+    manual:
+      enabled: false
+      ui:
+        amount-label: "Сумма оплаченного чека, ₽"
+        confirm: "Подтвердить покупку"
+        cancel: "Отмена"
+        remaining: "Разрешение действует ещё {seconds} с"
+        success: "Покупка проведена"
+        amount-result: "Сумма"
+        points-result: "Начислено баллов"
+        stamps-result: "Начислено штампов"
+        balance-result: "Баланс"
+        expired: "Время разрешения вышло. Отсканируйте карту снова."
+        rejected: "Покупка не проведена"
+        limit: "Сумма не проходит ограничение этой кофейни"
+        policy: "Ручные покупки для этой кофейни не настроены"
+        next-customer: "Следующий клиент"
 
 management:
   endpoints:

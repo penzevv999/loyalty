@@ -105,11 +105,11 @@ Cookie-версия проверки QR. Логику consume не копиру�
 | Флаги | `loyalty.staff.browser.enabled`, `loyalty.customer.qr.enabled`, `loyalty.staff.qr-scan.enabled` |
 | Тело | `payload`. `locationId` необязателен и может только повторить сохранённый выбор. `organizationId` и `membershipId` игнорируются |
 | Cache-Control | `no-store` |
-| Side effects | Одна presentation помечается consumed. `consumed_at_location_id` равен проверенному выбору browser-сессии. Финансовых записей нет |
+| Side effects | Одна presentation помечается consumed. `consumed_at_location_id` равен проверенному выбору browser-сессии. Ledger, operation и outbox не пишутся. При `loyalty.purchase.manual.enabled=true` в той же транзакции создаётся одно Purchase Authorization. Контракт — [manual purchase](manual-purchase.md) |
 
 Рабочая точка читается из текущей `StaffBrowserSession`, а не из первой точки списка. Перед `consume` сервер снова проверяет сессию, роль `BARISTA`, организацию, статус точки и действующее назначение. Сохранённый id сам права не даёт. Запрос не меняет выбранную точку.
 
-Успех `200` — тот же JSON, что у verify: `identified`, `membershipId`, `organizationId`, `membershipState`, `locationId`, `organizationName`. Телефона и сырого QR в ответе нет.
+Успех `200` — тот же JSON, что у verify: `identified`, `membershipId`, `organizationId`, `membershipState`, `locationId`, `organizationName`. Телефона и сырого QR в ответе нет. Если ручная покупка включена и разрешение создано, добавляются `purchaseAuthorizationId` и `purchaseExpiresAt`. Bearer verify эти поля не возвращает.
 
 Нет сохранённого или он уже недоступен — `409 LOCATION_REQUIRED`, QR не потреблён. `locationId` в теле не совпал с выбором — `403 ACCESS_DENIED`, выбор и QR не меняются. Ошибки consume те же: `400 QR_REJECTED`, `409 QR_CONSUMED`, `422 QR_EXPIRED`, `422 QR_REVOKED`, `422 QR_INACTIVE`, `422 VALIDATION_ERROR`, `404 QR_DISABLED`. Нет cookie, сессия отозвана или истекла — `401`. Нет CSRF — `403`. Флаг browser выключен — `404 BROWSER_DISABLED`.
 

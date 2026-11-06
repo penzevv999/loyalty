@@ -20,12 +20,12 @@ class SchemaStructureIT extends Pr002ApiTest {
     void db01AndDb08FlywayAppliesV1ThenV2WithoutRewritingV1() throws Exception {
         Integer history = jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class);
         Integer success = jdbc.queryForObject("select count(*) from flyway_schema_history where success", Integer.class);
-        assertThat(history).isEqualTo(8);
-        assertThat(success).isEqualTo(8);
+        assertThat(history).isEqualTo(10);
+        assertThat(success).isEqualTo(10);
         assertThat(jdbc.queryForList("select version from flyway_schema_history order by installed_rank", String.class))
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
         flyway.migrate();
-        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(8);
+        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(10);
 
         String v1 = Files.readString(Path.of("src/main/resources/db/migration/V1__bootstrap.sql"));
         assertThat(v1).contains("CREATE SCHEMA IF NOT EXISTS infrastructure");
@@ -40,7 +40,9 @@ class SchemaStructureIT extends Pr002ApiTest {
                         "V5__identity_membership_security.sql",
                         "V6__customer_registration_session.sql",
                         "V7__customer_qr_presentation.sql",
-                        "V8__staff_browser_session.sql");
+                        "V8__staff_browser_session.sql",
+                        "V9__manual_purchase_authorization.sql",
+                        "V10__purchase_authorization_binding.sql");
     }
 
     @Test
@@ -88,8 +90,8 @@ class SchemaStructureIT extends Pr002ApiTest {
                 where table_schema = 'loyalty' and table_type = 'BASE TABLE'
                 order by 1
                 """, String.class)).containsExactly(
-                "account", "ledger_entry", "operation", "points_lot",
-                "program_version", "reward", "stamp_cycle");
+                "account", "ledger_entry", "manual_purchase_policy", "operation", "points_lot",
+                "program_version", "purchase_authorization", "reward", "stamp_cycle");
         assertThat(jdbc.queryForObject("""
                 select count(*) from information_schema.tables where table_name = 'outbox_event'
                 """, Integer.class)).isEqualTo(1);

@@ -1,6 +1,6 @@
 # Customer QR
 
-QR в этом сервисе только идентифицирует клиента перед бариста. Он не проводит покупку, не меняет баллы, штампы, награды, ledger или outbox и не заменяет `HolderProofVerifier`. Решение о доверии к покупке (D-02) остаётся открытым.
+QR в этом сервисе идентифицирует клиента перед бариста. Consume сам не пишет баланс, штампы, награды, ledger, operation или outbox и не заменяет `HolderProofVerifier`. При включённом `loyalty.purchase.manual.enabled` браузерный scan в той же транзакции создаёт Purchase Authorization. Начисление делает отдельный запрос через Loyalty Core. Для этого пути D-02 принят как `STAFF_ATTESTED`: [purchase trust](purchase-trust.md). `POS_VERIFIED` не реализован.
 
 Текущий клиентский канал MVP — Web/PWA. Apple, Google и Huawei Wallet отложены. Историческое ТЗ, где Wallet был обязательным носителем, сохранено и помечено как historical: [ТЗ v0.10](../../spec/docs/01_requirements/TZ_MVP_Loyalty_SaaS_Coffee_RU_v0_10_2026-10-20.md). Контракт API — [docs/api/customer-qr.md](../api/customer-qr.md). Таблица — [docs/data/customer-qr.md](../data/customer-qr.md). Решение — [ADR-0003](../../spec/docs/adr/ADR-0003-opaque-short-lived-one-time-customer-qr.md).
 
@@ -52,7 +52,7 @@ sequenceDiagram
     Scan-->>Scan: membership, organization, location
 ```
 
-Финансовые таблицы в этих транзакциях не изменяются.
+Bearer verify финансовые таблицы не изменяет. Browser scan при выключенном флаге ручной покупки тоже. При включённом флаге та же транзакция consume вставляет одну `loyalty.purchase_authorization` и откатывает consume, если вставка не прошла. Ledger, operation и outbox этот запрос не пишет.
 
 ## Блокировки
 
@@ -95,4 +95,4 @@ Organization, location, membership и role читаются без `FOR SHARE` /
 - Нет автоматической очистки строк. Пока её нет, действует [runbook](../operations/customer-qr-retention.runbook.sql).
 - Лимит выдачи считается по строкам в PostgreSQL и работает на нескольких инстансах. Отзыв роли без блокировки role-строки — гонка уровня B2.
 - Камера проверяется в secure context. Если `BarcodeDetector` нет, страница использует vendored jsQR. Аппаратный сканер вводит текст в поле на странице. Физическая камера этим репозиторием не подтверждена.
-- QR не является авторизацией покупки. Следующий PR может опереться на факт идентификации, но не должен считать сам код финансовым разрешением.
+- Сам QR не является начислением. Разрешение на одну покупку и финансовый commit описаны в [purchase trust](purchase-trust.md). Bearer verify разрешение не создаёт.

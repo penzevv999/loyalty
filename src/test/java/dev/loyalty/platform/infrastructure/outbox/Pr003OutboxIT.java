@@ -142,12 +142,12 @@ class Pr003OutboxIT {
 
     @Test
     void obx01To03MigrationSchemaAndEnvelopeGuard() throws Exception {
-        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(8);
+        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(10);
         assertThat(jdbc.queryForList("select version from flyway_schema_history order by installed_rank", String.class))
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
         assertThat(jdbc.queryForObject("select bool_and(success) from flyway_schema_history", Boolean.class)).isTrue();
         flyway.migrate();
-        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(8);
+        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class)).isEqualTo(10);
 
         assertThat(sha1(Path.of("src/main/resources/db/migration/V1__bootstrap.sql"))).isEqualTo(V1_SHA1);
         assertThat(sha1(Path.of("src/main/resources/db/migration/V2__identity_organizations_customers.sql"))).isEqualTo(V2_SHA1);
@@ -160,7 +160,7 @@ class Pr003OutboxIT {
         assertThat(jdbc.queryForObject("""
                 select count(*) from information_schema.tables
                 where table_schema = 'loyalty' and table_type = 'BASE TABLE'
-                """, Integer.class)).isEqualTo(7);
+                """, Integer.class)).isEqualTo(9);
 
         assertThat(jdbc.queryForList("""
                 select indexname from pg_indexes

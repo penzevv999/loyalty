@@ -108,7 +108,7 @@ class Pr004LoyaltySchemaIT {
     void ldb01To08FlywayObjectsAndNoLoyaltyApi() throws Exception {
         assertThat(jdbc.queryForList(
                 "select version from flyway_schema_history where success order by installed_rank", String.class))
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
         assertThat(jdbc.queryForObject(
                 "select count(*) from flyway_schema_history where not success", Integer.class)).isZero();
         int history = jdbc.queryForObject("select count(*) from flyway_schema_history", Integer.class);
@@ -120,8 +120,8 @@ class Pr004LoyaltySchemaIT {
                 where table_schema = 'loyalty' and table_type = 'BASE TABLE'
                 order by 1
                 """, String.class)).containsExactly(
-                "account", "ledger_entry", "operation", "points_lot",
-                "program_version", "reward", "stamp_cycle");
+                "account", "ledger_entry", "manual_purchase_policy", "operation", "points_lot",
+                "program_version", "purchase_authorization", "reward", "stamp_cycle");
         assertThat(jdbc.queryForObject("""
                 select count(*) from information_schema.tables
                 where table_schema = 'infrastructure' and table_type = 'BASE TABLE'
@@ -140,7 +140,9 @@ class Pr004LoyaltySchemaIT {
                         "V5__identity_membership_security.sql",
                         "V6__customer_registration_session.sql",
                         "V7__customer_qr_presentation.sql",
-                        "V8__staff_browser_session.sql");
+                        "V8__staff_browser_session.sql",
+                        "V9__manual_purchase_authorization.sql",
+                        "V10__purchase_authorization_binding.sql");
         assertThat(sha1(Path.of("src/main/resources/db/migration/V1__bootstrap.sql"))).isEqualTo(V1_SHA1);
         assertThat(sha1(Path.of("src/main/resources/db/migration/V2__identity_organizations_customers.sql"))).isEqualTo(V2_SHA1);
         assertThat(sha1(Path.of("src/main/resources/db/migration/V3__infrastructure_outbox.sql"))).isEqualTo(V3_SHA1);
@@ -221,13 +223,13 @@ class Pr004LoyaltySchemaIT {
                 .noneMatch(path -> path.contains("/loyalty"));
         mappings.getHandlerMethods().forEach((info, handler) -> {
             assertThat(loyaltyExposure(handler.getBeanType())).as(info + " " + handler).isEmpty();
-            assertThat(oneHopExposure(handler.getBeanType())).as(info + " " + handler).isEmpty();
+            assertRegisteredHop(info + " " + handler, handler.getBeanType());
             assertThat(methodExposure(handler.getMethod())).as(handler.toString()).isEmpty();
         });
         applicationContext.getBeansWithAnnotation(Controller.class).forEach((name, bean) -> {
             Class<?> type = ClassUtils.getUserClass(bean);
             assertThat(loyaltyExposure(type)).as(name).isEmpty();
-            assertThat(oneHopExposure(type)).as(name).isEmpty();
+            assertRegisteredHop(name, type);
         });
         applicationContext.getBeansWithAnnotation(ControllerAdvice.class).forEach((name, bean) -> {
             Class<?> type = ClassUtils.getUserClass(bean);
@@ -335,7 +337,7 @@ class Pr004LoyaltySchemaIT {
 
         mappings.getHandlerMethods().forEach((info, handler) -> {
             assertThat(loyaltyExposure(handler.getBeanType())).as(info.toString()).isEmpty();
-            assertThat(oneHopExposure(handler.getBeanType())).as(info.toString()).isEmpty();
+            assertRegisteredHop(info.toString(), handler.getBeanType());
         });
         assertThat(oneHopExposure(StaffController.class)).isEmpty();
         assertThat(applicationContext.getBeansOfType(RouterFunction.class)).isEmpty();
@@ -1278,6 +1280,21 @@ class Pr004LoyaltySchemaIT {
 
     private static String sha1(Path path) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(Files.readAllBytes(path)));
+    }
+
+    /**
+     * Registered HTTP handlers stay off the loyalty packages. The manual purchase
+     * controller is the reviewed exception: its own type and method signatures stay
+     * clear, and the one concrete hop may see only {@code loyalty.api} command types.
+     * Executors, ledger writers, and JDBC loyalty types remain forbidden on that hop.
+     */
+    private void assertRegisteredHop(String label, Class<?> controller) {
+        List<String> hop = oneHopExposure(controller);
+        if (controller == dev.loyalty.platform.purchase.ManualPurchaseController.class) {
+            assertThat(hop).as(label).isNotEmpty().allMatch(type -> type.startsWith("dev.loyalty.platform.loyalty.api."));
+            return;
+        }
+        assertThat(hop).as(label).isEmpty();
     }
 
     private List<String> oneHopExposure(Class<?> controller) {

@@ -156,6 +156,8 @@ public final class WebCardSeed {
     void clear() {
         jdbc.update("""
                 truncate table
+                    loyalty.purchase_authorization,
+                    loyalty.manual_purchase_policy,
                     infrastructure.outbox_event,
                     loyalty.ledger_entry,
                     loyalty.reward,
